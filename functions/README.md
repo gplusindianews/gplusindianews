@@ -1,6 +1,6 @@
 # G+ India News — Backend
 
-Firebase Cloud Functions (v2, Node 20, TypeScript) + Firestore for the G+ India
+Firebase Cloud Functions (v2, Node 22, TypeScript) + Firestore for the G+ India
 News platform. Implements the backend spec: identity, the Bunny Stream video
 pipeline, moderation, the ranked feed, sharded counters, reporter onboarding,
 admin/tenant management, scheduled jobs, and rate limits.

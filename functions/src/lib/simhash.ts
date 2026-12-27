@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { splitWords } from "./words";
 
 // 64-bit simhash over headline word tokens, for near-duplicate detection
 // (spec §5 DUPLICATE flag: Hamming distance ≤ 3). Firestore can't store bigint,
@@ -8,15 +9,12 @@ import { createHash } from "crypto";
 // the hash as much as a real word would. Negations are deliberately kept.
 const STOPWORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "of", "in", "on", "at", "to", "for", "by", "and",
-]);
+  "का", "की", "के", "को", "में", "से", "ने", "पर", "है", "हैं", "था", "थी", "थे", "और",
+  "ও", "এ", "এই", "এবং", "একটি", "একটা",
+].map((w) => w.normalize("NFKC")));
 
 function tokenize(text: string): string[] {
-  const tokens = text
-    .toLowerCase()
-    .normalize("NFKC")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .split(/\s+/)
-    .filter(Boolean);
+  const tokens = splitWords(text);
   const content = tokens.filter((t) => !STOPWORDS.has(t));
   return content.length > 0 ? content : tokens;
 }

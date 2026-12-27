@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { HttpsError } from "firebase-functions/v2/https";
+import { splitWords } from "./words";
 
 // Every callable validates its input with Zod before touching Firestore
 // (spec §5). parseInput turns a Zod failure into an invalid-argument HttpsError.
-export function parseInput<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, data: unknown): T {
+export function parseInput<T>(schema: z.ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data);
   if (!result.success) {
     throw new HttpsError("invalid-argument", result.error.issues.map((i) => i.message).join("; "));
@@ -56,10 +57,8 @@ export function normalizeIndianPhone(raw: string): string {
 // (spec §5 nameMatch auto-check). Returns true when a majority of profile tokens
 // appear in the ID name.
 export function namesRoughlyMatch(idName: string, profileName: string): boolean {
-  const norm = (s: string) =>
-    s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
-  const idTokens = new Set(norm(idName));
-  const profileTokens = norm(profileName);
+  const idTokens = new Set(splitWords(idName));
+  const profileTokens = splitWords(profileName);
   if (profileTokens.length === 0) return false;
   const hits = profileTokens.filter((t) => idTokens.has(t)).length;
   return hits / profileTokens.length >= 0.5;
