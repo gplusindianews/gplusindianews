@@ -1,0 +1,7 @@
+# G+ India News — Vite app (single-page application).
+# All app screens are served from "/"; there are no crawlable sub-routes,
+# and admin/moderation screens only render after Firebase sign-in.
+User-agent: *
+Allow: /
+
+Sitemap: https://gplusindianews.vercel.app/sitemap.xml

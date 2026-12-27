@@ -1,0 +1,22 @@
+{
+  "packageId": "com.gplusindianews.app",
+  "host": "gplusindianews.vercel.app",
+  "name": "G Plus India News",
+  "launcherName": "GPlus News",
+  "display": "standalone",
+  "themeColor": "#C8102E",
+  "navigationColor": "#0b0d10",
+  "backgroundColor": "#0b0d10",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://gplusindianews.vercel.app/icons/icon-512.png",
+  "maskableIconUrl": "https://gplusindianews.vercel.app/icons/icon-maskable-512.png",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "webManifestUrl": "https://gplusindianews.vercel.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "orientation": "portrait",
+  "minSdkVersion": 21,
+  "fullScopeUrl": "https://gplusindianews.vercel.app/"
+}
