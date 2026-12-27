@@ -25,5 +25,7 @@ export type SponsoredAd = {
   advertiser: string;
   cta: string;
   url: string;
-  seed: string;
+  imageUrl: string;
+  stateId: string; // empty = all India
+  districtId: string;
 };

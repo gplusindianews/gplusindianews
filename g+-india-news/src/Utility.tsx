@@ -1,11 +1,11 @@
 import React from "react";
 
 const BRAND = "#E01B22";
-const INK = "#111418";
-const INK_SOFT = "#6B7280";
-const LINE = "#E7E9EC";
-const PANEL = "#FFFFFF";
-const WASH = "#F6F7F9";
+const INK = "var(--p-ink)";
+const INK_SOFT = "var(--p-soft)";
+const LINE = "var(--p-line)";
+const PANEL = "var(--p-panel)";
+const WASH = "var(--p-wash)";
 
 export type UtilityKey =
   | "horoscope"
@@ -44,6 +44,16 @@ const TITLES: Record<UtilityKey, string> = {
   schemes: "Government Schemes",
 };
 
+// Until a licensed live feed is connected, send readers to the official source
+// instead of showing numbers nobody has verified.
+const OFFICIAL: Partial<Record<UtilityKey, { name: string; url: string }>> = {
+  weather: { name: "India Meteorological Department", url: "https://mausam.imd.gov.in" },
+  mandi: { name: "Agmarknet, Government of India", url: "https://agmarknet.gov.in" },
+  jobs: { name: "National Career Service", url: "https://www.ncs.gov.in" },
+  schemes: { name: "myScheme, Government of India", url: "https://www.myscheme.gov.in" },
+  fuel: { name: "Indian Oil", url: "https://iocl.com" },
+};
+
 export default function UtilityView({
   service,
   district,
@@ -74,6 +84,11 @@ export default function UtilityView({
           <p style={{ fontSize: "14px", color: INK_SOFT, marginTop: "8px" }}>
             This section will show real updates when a live data source is connected.
           </p>
+          {OFFICIAL[service] && (
+            <a href={OFFICIAL[service]!.url} target="_blank" rel="noopener noreferrer" style={{ display: "inline-block", marginTop: "18px", padding: "11px 20px", borderRadius: "999px", background: BRAND, color: "#fff", fontWeight: 700, textDecoration: "none" }}>
+              Open {OFFICIAL[service]!.name}
+            </a>
+          )}
         </div>
       </div>
     </div>

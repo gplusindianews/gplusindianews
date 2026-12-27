@@ -823,7 +823,7 @@ export default function Onboarding({ onComplete }: OnboardingProps = {}) {
                       return (
                         <button
                           key={d.english}
-                          ref={(el) => (districtItemRefs.current[d.english] = el)}
+                          ref={(el) => { districtItemRefs.current[d.english] = el; }}
                           type="button"
                           className={`district-item ${isSelected ? "selected" : ""}`}
                           onClick={() =>

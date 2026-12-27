@@ -8,7 +8,8 @@ export const DISTRICT_GEO: { name: string; lat: number; lng: number }[] = [
   { name: "Bankura", lat: 23.23, lng: 87.07 },
 ];
 
-export function nearestDistrict(lat: number, lng: number): string {
+// null when nothing we know is within about 60 km, instead of a wrong guess.
+export function nearestDistrict(lat: number, lng: number): string | null {
   let best = DISTRICT_GEO[0];
   let bestD = Infinity;
   for (const d of DISTRICT_GEO) {
@@ -18,5 +19,5 @@ export function nearestDistrict(lat: number, lng: number): string {
       best = d;
     }
   }
-  return best.name;
+  return bestD <= 0.55 ** 2 ? best.name.toLowerCase() : null;
 }

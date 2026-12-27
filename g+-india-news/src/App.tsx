@@ -1,10 +1,17 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useRef } from "react";
 import Portal from "./Portal";
-import Advertiser from "./Advertiser";
 import { AdPlacements, DEFAULT_AD_PLACEMENTS } from "./adConfig";
 import { BrandMark, BrandLockup } from "./BrandLogo";
-import { DEFAULT_TENANT, authReady, consumeRedirectSignIn, deleteAccount, firebaseEnabled, getAuthRestoreError, getCurrentUserRole, onAuthChange, platform, signInWithGoogle, signOutUser, type FollowedCreator, type PendingVideo, type ReviewedVideo, type User } from "./api";
-import { DISTRICT_GEO } from "./districts";
+import { DEFAULT_TENANT, authReady, consumeRedirectSignIn, firebaseEnabled, getAuthRestoreError, getCurrentUserRole, onAuthChange, platform, signInWithGoogle, signOutUser, type PendingVideo, type ReviewedVideo, type User } from "./api";
+import Account from "./Account";
+import Player from "./Player";
+import { api } from "./api";
+import { STATES, districtName, districtsOf } from "./places";
+import { setPrefs, usePrefs } from "./prefs";
+
+// Staff and advertiser screens load only when opened; readers never pay for them.
+const Newsroom = lazy(() => import("./Newsroom"));
+const Advertiser = lazy(() => import("./Advertiser"));
 
 // ==========================================
 // RESPONSIVE HELPER
@@ -408,19 +415,16 @@ export function StatCell({ label, value, tone }: { label: string; value: string 
 
 export function ScreenA({ onComplete }: { onComplete: () => void }) {
   const [step, setStep] = useState<number>(1);
-  const [accountSheet, setAccountSheet] = useState(false);
   const [loadingAccount, setLoadingAccount] = useState(false);
   const [authError, setAuthError] = useState("");
 
   // User form data
   const [chosenAccount, setChosenAccount] = useState({ name: "", email: "" });
   const [name, setName] = useState("");
-  const [username, setUsername] = useState("");
   const [useCase, setUseCase] = useState<"read" | "report">("read");
-  const [phone, setPhone] = useState("");
-  const [checkingUsername, setCheckingUsername] = useState(false);
-  const [district, setDistrict] = useState(DISTRICT_GEO[0].name);
-  const [districtSheet, setDistrictSheet] = useState(false);
+  const prefs = usePrefs();
+  const [place, setPlace] = useState({ stateId: prefs.stateId, districtId: prefs.districtId });
+  const district = districtName(place.districtId);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -432,7 +436,6 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
     const displayName = user.displayName ?? (email ? email.split("@")[0] : "Reader");
     setChosenAccount({ name: displayName, email });
     setName(displayName);
-    setUsername((email.split("@")[0] || displayName).toLowerCase().replace(/[^a-z0-9_]/g, ""));
     setAuthError("");
 
     try {
@@ -462,25 +465,6 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
     });
   }, []);
 
-  // Username validation check
-  useEffect(() => {
-    if (!username) return;
-    setCheckingUsername(true);
-    const timer = setTimeout(() => {
-      setCheckingUsername(false);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [username]);
-
-  const sanitizeUsername = (val: string) => {
-    return val.toLowerCase().replace(/[^a-z0-9_]/g, "");
-  };
-
-  const isUsernameTaken = username === "admin";
-  const isUsernameValid = username.length >= 4 && !isUsernameTaken && !checkingUsername;
-
-  const districtId = district.toLowerCase().replace(/\s+/g, "-");
-
   const errorText = (e: unknown, fallback: string) =>
     e instanceof Error && e.message ? e.message : fallback;
 
@@ -490,7 +474,8 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
     setFormError("");
     setSaving(true);
     try {
-      await platform.updateProfile({ displayName: name.trim(), homeDistrictId: districtId });
+      await platform.updateProfile({ displayName: name.trim(), homeDistrictId: place.districtId });
+      setPrefs({ ...place, allIndia: false, onboarded: true });
       setStep(4);
     } catch (e) {
       console.warn("Unable to save your profile", e);
@@ -510,7 +495,7 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
     }
     setSaving(true);
     try {
-      await platform.requestReporter(DEFAULT_TENANT, districtId);
+      await platform.requestReporter(DEFAULT_TENANT, place.districtId);
       setStep(5);
     } catch (e) {
       console.warn("Unable to send your reporter application", e);
@@ -546,19 +531,6 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
     } finally {
       setLoadingAccount(false);
     }
-  };
-
-  const handleSelectAccount = (acc: { name: string; email: string }) => {
-    setLoadingAccount(true);
-    setTimeout(() => {
-      setLoadingAccount(false);
-      setChosenAccount(acc);
-      setName(acc.name);
-      const localPart = acc.email.split("@")[0].replace(/\./g, "_");
-      setUsername(localPart);
-      setAccountSheet(false);
-      setStep(3);
-    }, 900);
   };
 
   return (
@@ -621,15 +593,15 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
                 </p>
               )}
 
-              <Pill variant="ghost" onClick={() => setStep(3)}>
+              <Pill variant="ghost" onClick={() => window.location.assign("/")}>
                 Browse without signing in
               </Pill>
             </div>
 
             <div style={{ marginTop: "24px", fontFamily: "Archivo, sans-serif", fontSize: "11px", color: "var(--chrome-soft)" }}>
               By continuing you agree to our{" "}
-              <span style={{ color: "var(--chrome)", textDecoration: "underline" }}>Terms</span> and{" "}
-              <span style={{ color: "var(--chrome)", textDecoration: "underline" }}>Privacy Policy</span>.
+              <a href="/terms.html" style={{ color: "var(--chrome)", textDecoration: "underline" }}>Terms</a> and{" "}
+              <a href="/privacy.html" style={{ color: "var(--chrome)", textDecoration: "underline" }}>Privacy Policy</a>.
             </div>
           </div>
         )}
@@ -653,7 +625,7 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
                 <span style={{ fontFamily: "Archivo, sans-serif", fontSize: "13px", color: "var(--chrome)" }}>{chosenAccount.email}</span>
               </div>
               <button
-                onClick={() => setAccountSheet(true)}
+                onClick={() => { void signOutUser().then(() => setStep(1)); }}
                 style={{ background: "none", border: "none", color: "var(--brand)", cursor: "pointer", fontSize: "13px", fontWeight: 600 }}
               >
                 Change
@@ -688,70 +660,25 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
                 <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>From your Google account. Change it if you want a different name shown.</span>
               </div>
 
-              <div>
-                <label style={{ display: "block", fontSize: "11px", color: "var(--chrome-soft)", marginBottom: "4px" }}>Username</label>
-                <div style={{ position: "relative" }}>
-                  <span style={{ position: "absolute", left: "12px", top: "12px", color: "var(--chrome-soft)" }}>@</span>
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(sanitizeUsername(e.target.value))}
-                    style={{
-                      width: "100%",
-                      height: "44px",
-                      backgroundColor: "var(--panel-2)",
-                      border: "none",
-                      borderRadius: "10px",
-                      paddingLeft: "28px",
-                      paddingRight: "12px",
-                      color: "var(--chrome)",
-                      fontFamily: "Archivo, sans-serif",
-                      fontSize: "15px",
-                    }}
-                  />
-                </div>
-                <div style={{ marginTop: "4px", fontSize: "11px" }}>
-                  {checkingUsername ? (
-                    <span style={{ color: "var(--chrome-soft)" }}>Checking…</span>
-                  ) : isUsernameTaken ? (
-                    <span style={{ color: "var(--stop)" }}>Taken. Try another.</span>
-                  ) : username.length >= 4 ? (
-                    <span style={{ color: "var(--pass)" }}>Available</span>
-                  ) : (
-                    <span style={{ color: "var(--chrome-soft)" }}>Min 4 characters</span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "11px", color: "var(--chrome-soft)", marginBottom: "4px" }}>District</label>
-                <div
-                  style={{
-                    backgroundColor: "var(--panel-2)",
-                    borderRadius: "10px",
-                    padding: "12px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>📍 {district}</span>
-                  <button
-                    type="button"
-                    onClick={() => setDistrictSheet(true)}
-                    style={{ background: "none", border: "none", color: "var(--brand)", cursor: "pointer", fontSize: "13px", fontWeight: 600 }}
-                  >
-                    Change
-                  </button>
-                </div>
-              </div>
+              <label style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>State
+                <select value={place.stateId} onChange={(e) => setPlace({ stateId: e.target.value, districtId: "" })} style={{ width: "100%", height: "44px", marginTop: "4px", background: "var(--panel-2)", color: "var(--chrome)", border: "1px solid var(--line)", borderRadius: "10px", padding: "0 10px", fontSize: "15px" }}>
+                  <option value="">Choose</option>
+                  {STATES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </label>
+              <label style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>District
+                <select value={place.districtId} disabled={!place.stateId} onChange={(e) => setPlace({ ...place, districtId: e.target.value })} style={{ width: "100%", height: "44px", marginTop: "4px", background: "var(--panel-2)", color: "var(--chrome)", border: "1px solid var(--line)", borderRadius: "10px", padding: "0 10px", fontSize: "15px" }}>
+                  <option value="">Choose</option>
+                  {districtsOf(place.stateId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </label>
             </div>
 
             {formError && <span style={{ fontSize: "11px", color: "var(--stop)" }}>{formError}</span>}
 
             <Pill
               variant="brand"
-              disabled={saving || name.length < 2 || !isUsernameValid}
+              disabled={saving || name.length < 2 || !place.districtId}
               onClick={() => void handleSaveProfile()}
               style={{ marginTop: "16px", height: "48px" }}
             >
@@ -797,43 +724,15 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
                 <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>
                   Post video from your area. Your district's moderator reviews your first few reports before they go live.
                 </p>
-                <span style={{ fontSize: "11px", color: "var(--chrome-soft)", display: "block", marginTop: "6px" }}>Needs a phone number and ID. Usually approved within 2 days.</span>
+                <span style={{ fontSize: "11px", color: "var(--chrome-soft)", display: "block", marginTop: "6px" }}>An administrator reviews your application.</span>
               </div>
             </div>
-
-            {useCase === "report" && (
-              <div style={{ backgroundColor: "var(--panel-2)", padding: "16px", borderRadius: "10px", display: "flex", flexDirection: "column", gap: "10px" }}>
-                <h4 style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>You'll need</h4>
-                <ul style={{ fontSize: "11px", color: "var(--chrome-soft)", paddingLeft: "16px", lineHeight: 1.6 }}>
-                  <li>A phone number we can reach you on</li>
-                  <li>Government or press ID</li>
-                  <li>One original video</li>
-                </ul>
-
-                <div style={{ marginTop: "8px" }}>
-                  <label style={{ display: "block", fontSize: "11px", color: "var(--chrome-soft)", marginBottom: "4px" }}>Phone number</label>
-                  <div style={{ display: "flex", alignItems: "center", height: "52px", backgroundColor: "var(--panel-2)", border: "1px solid var(--line)", borderRadius: "10px", padding: "0 12px" }}>
-                    <span style={{ fontSize: "15px", fontWeight: 600, color: "var(--chrome)" }}>+91</span>
-                    <div style={{ width: "1px", height: "20px", backgroundColor: "var(--line)", margin: "0 12px" }} />
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
-                      placeholder="98765 43210"
-                      style={{ border: "none", background: "none", color: "var(--chrome)", fontSize: "15px", width: "100%" }}
-                    />
-                  </div>
-                  <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Only your district moderator sees this. It is never shown on your profile.</span>
-                </div>
-              </div>
-            )}
 
             {formError && <span style={{ fontSize: "11px", color: "var(--stop)" }}>{formError}</span>}
 
             <Pill
               variant="brand"
-              disabled={saving || (useCase === "report" && phone.length < 10)}
+              disabled={saving}
               onClick={() => void handleFinishOnboarding()}
               style={{ marginTop: "16px", height: "48px" }}
             >
@@ -864,7 +763,7 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
             <p style={{ fontSize: "13px", color: "var(--chrome-soft)", lineHeight: 1.45 }}>
               {useCase === "read"
                 ? `You'll see news from ${district}. Follow a few reporters to shape your feed.`
-                : `Your application is with the ${district} moderator. We'll notify you when it's reviewed. You can watch and comment in the meantime.`}
+                : `Your application to report from ${district} has been sent. Check your account page for the result. You can read and comment in the meantime.`}
             </p>
 
             <Pill variant="brand" onClick={onComplete} style={{ marginTop: "16px", width: "100%", height: "48px" }}>
@@ -874,467 +773,6 @@ export function ScreenA({ onComplete }: { onComplete: () => void }) {
         )}
       </div>
 
-      {/* Account Chooser Sheet */}
-      <Sheet open={accountSheet} onClose={() => setAccountSheet(false)} height="52dvh" title="">
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <GoogleMark size={18} />
-            <div>
-              <div style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>Choose an account</div>
-              <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>to continue to G+ India News</div>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", backgroundColor: "var(--panel-2)", borderRadius: "10px", border: "1px solid var(--line)" }}>
-            {([] as Array<{ name: string; email: string }>).map((acc, idx) => (
-              <div
-                key={acc.email}
-                onClick={() => handleSelectAccount(acc)}
-                style={{
-                  padding: "12px 16px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "12px",
-                  cursor: "pointer",
-                  borderBottom: idx === 0 ? "1px solid var(--line)" : "none",
-                }}
-              >
-                <Avatar initial={acc.name.charAt(0)} size={36} />
-                <div>
-                  <div style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>{acc.name}</div>
-                  <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>{acc.email}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ padding: "12px 16px", display: "flex", alignItems: "center", gap: "12px", cursor: "pointer", color: "var(--chrome-soft)", fontSize: "13px" }}>
-            <span>+</span>
-            <span>Use another account</span>
-          </div>
-
-          {loadingAccount && <div style={{ color: "var(--brand)", fontSize: "13px", textAlign: "center" }}>Signing in...</div>}
-        </div>
-      </Sheet>
-
-      {/* District Picker Sheet */}
-      <Sheet open={districtSheet} onClose={() => setDistrictSheet(false)} height="60dvh" title="Choose your district">
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <p style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Your feed opens here. You can change it later from your account.</p>
-          {DISTRICT_GEO.map((d) => (
-            <button
-              key={d.name}
-              type="button"
-              onClick={() => {
-                setDistrict(d.name);
-                setDistrictSheet(false);
-              }}
-              style={{
-                textAlign: "left",
-                backgroundColor: "var(--panel-2)",
-                border: district === d.name ? "2px solid var(--brand)" : "1px solid var(--line)",
-                borderRadius: "10px",
-                padding: "14px",
-                color: "var(--chrome)",
-                fontFamily: "inherit",
-                fontSize: "13px",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <span>📍 {d.name}</span>
-              {district === d.name && <span style={{ color: "var(--brand)" }}>✓</span>}
-            </button>
-          ))}
-        </div>
-      </Sheet>
-    </div>
-  );
-}
-
-// ==========================================
-// SCREEN B: MY ACCOUNT
-// ==========================================
-
-export function ScreenB({ onSelectTenant, onNavigate }: { onSelectTenant: (tenantId: string) => void; onNavigate?: (screen: "C" | "D") => void }) {
-  const [role, setRole] = useState<"viewer" | "reporter" | "moderator" | "admin">("viewer");
-
-  useEffect(() => {
-    return onAuthChange((user) => {
-      if (!user) {
-        setRole("viewer");
-        return;
-      }
-      void getCurrentUserRole().then((actualRole) => {
-        setRole(actualRole === "superadmin" ? "admin" : actualRole);
-      });
-    });
-  }, []);
-  const [activeTab, setActiveTab] = useState<string>("Reports");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const [notifications, setNotifications] = useState(true);
-  const [dataSaver, setDataSaver] = useState(false);
-  const [expandedRejected, setExpandedRejected] = useState(false);
-  const [accountMessage, setAccountMessage] = useState("");
-  const [following, setFollowing] = useState<FollowedCreator[]>([]);
-  const [account, setAccount] = useState<User | null>(null);
-  const [busy, setBusy] = useState(false);
-  const runAccountAction = async (action: () => Promise<void>, success: string) => {
-    try { await action(); setAccountMessage(success); } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Action failed."); }
-  };
-
-  useEffect(() => {
-    return onAuthChange((user) => {
-      setAccount(user);
-      if (!user) {
-        setFollowing([]);
-        return;
-      }
-      void platform.listFollowing().then(setFollowing);
-    });
-  }, []);
-
-  const accountName = account?.displayName ?? account?.email?.split("@")[0] ?? "Your account";
-  const accountEmail = account?.email ?? "";
-  const accountHandle = accountEmail ? accountEmail.split("@")[0] : "";
-
-  const handleUnfollow = (creatorId: string) =>
-    runAccountAction(async () => {
-      await platform.unfollow(creatorId);
-      setFollowing((prev) => prev.filter((c) => c.id !== creatorId));
-    }, "Unfollowed.");
-
-  // Revokes the Google credential itself. Firebase asks for a fresh sign-in
-  // when the session is old, which deleteAccount() handles by re-prompting.
-  const handleDeleteAccount = async () => {
-    setBusy(true);
-    try {
-      await deleteAccount();
-      setSettingsOpen(false);
-      window.location.reload();
-    } catch (error) {
-      setAccountMessage(error instanceof Error ? error.message : "Could not delete your account.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--void)", overflowY: "auto" }}>
-      {/* Header */}
-      <div style={{ backgroundColor: "var(--panel)", borderBottom: "1px solid var(--line)", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <h1 style={{ fontSize: "18px", color: "var(--chrome)", fontWeight: 700 }}>Account</h1>
-          <button onClick={() => setSettingsOpen(true)} style={{ background: "none", border: "none", color: "var(--chrome)", cursor: "pointer" }}>
-            ⚙
-          </button>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }} onClick={() => setSwitcherOpen(true)}>
-          <Avatar initial={accountName.charAt(0).toUpperCase()} size={72} ring />
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              <span style={{ fontSize: "24px", color: "var(--chrome)", fontWeight: 700 }}>{accountName}</span>
-              {role !== "viewer" && <span style={{ color: "var(--brand)" }}>✓</span>}
-            </div>
-            <div style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>{accountEmail || "Complete your profile"}</div>
-            <div style={{ marginTop: "4px" }}>
-              <span
-                style={{
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  padding: "2px 8px",
-                  borderRadius: "999px",
-                  border: role === "admin" ? "none" : "1px solid var(--line)",
-                  backgroundColor: role === "admin" ? "var(--brand)" : "transparent",
-                  color: role === "admin" ? "#FFFFFF" : role === "moderator" ? "var(--brand)" : "var(--chrome)",
-                }}
-              >
-                {role === "viewer"
-                  ? "Reader"
-                  : role === "reporter"
-                  ? "Reporter"
-                  : role === "moderator"
-                  ? "Moderator · Durgapur, Asansol"
-                  : "Admin · G+ India News"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ fontSize: "11px", color: "var(--chrome-soft)", backgroundColor: "var(--panel-2)", padding: "4px 10px", borderRadius: "999px", alignSelf: "flex-start" }}>
-          📍 Durgapur, West Bengal
-        </div>
-
-        {role !== "viewer" && (
-          <p style={{ fontSize: "13px", color: "var(--chrome-soft)", lineHeight: 1.45 }}>
-            Local news from Durgapur. Roads, power, water — whatever is happening in your neighbourhood, I show it.
-          </p>
-        )}
-
-        <Pill variant="outline" onClick={() => { const name = window.prompt("Enter your display name"); if (name?.trim()) void runAccountAction(() => platform.updateProfile({ displayName: name.trim() }), "Profile updated."); }} style={{ width: "100%" }}>
-          Edit profile
-        </Pill>
-
-        {/* Stats Row */}
-        <div style={{ display: "flex", justifyContent: "space-around", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
-          {role === "viewer" ? (
-            <>
-              <StatCell label="Following" value="0" />
-              <StatCell label="Liked" value="0" />
-              <StatCell label="Saved" value="0" />
-            </>
-          ) : (
-            <>
-              <StatCell label="Followers" value="0" />
-              <StatCell label="Reports" value="0" />
-              <StatCell label="Views" value="0" />
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Role Panel */}
-      <div style={{ padding: "16px" }}>
-        <div style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
-          {role === "viewer" && (
-            <>
-              <h3 style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>Become a reporter</h3>
-              <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>Post video from your area. Your district's moderator reviews your first few reports before they go live.</p>
-              <Pill variant="brand" onClick={() => { const district = window.prompt("Which district will you report from?", "Durgapur"); if (district?.trim()) void runAccountAction(() => platform.requestReporter("gplus", district.trim()), "Reporter application submitted."); }}>Apply to report</Pill>
-            </>
-          )}
-
-          {role === "reporter" && (
-            <>
-              <h3 style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>Your reports</h3>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", backgroundColor: "var(--panel-2)", padding: "12px", borderRadius: "8px" }}>
-                <StatCell label="Published" value="0" />
-                <StatCell label="In review" value="0" />
-                <StatCell label="Rejected" value="11" />
-                <StatCell label="Approval rate" value="92%" />
-              </div>
-              <Pill variant="brand" onClick={() => { const headline = window.prompt("News headline"); if (!headline?.trim()) return; const district = window.prompt("District", "Durgapur") ?? "Durgapur"; void runAccountAction(async () => { await platform.postNews({ headline: headline.trim(), districtId: district.toLowerCase(), category: "News", tenantId: "gplus" }); }, "News submitted for review."); }}>+ Post news</Pill>
-            </>
-          )}
-
-          {role === "moderator" && (
-            <>
-              <h3 style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>Review queue</h3>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", backgroundColor: "var(--panel-2)", padding: "12px", borderRadius: "8px" }}>
-                <StatCell label="Waiting" value="17" tone="brand" />
-                <StatCell label="Flagged" value="4" />
-                <StatCell label="Reviewed" value="128" />
-              </div>
-              <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Scope: Durgapur, Asansol</span>
-              <Pill variant="brand" onClick={() => onNavigate?.("C")}>Open queue</Pill>
-            </>
-          )}
-
-          {role === "admin" && (
-            <>
-              <h3 style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>G+ India News</h3>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", backgroundColor: "var(--panel-2)", padding: "12px", borderRadius: "8px" }}>
-                <StatCell label="Districts" value="6" />
-                <StatCell label="Users" value="1,204" />
-                <StatCell label="Pending" value="9" tone="brand" />
-              </div>
-              <Pill variant="brand" onClick={() => onNavigate?.("D")}>Open console</Pill>
-              <Pill variant="outline" onClick={() => onNavigate?.("D")}>Manage reporters</Pill>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div style={{ backgroundColor: "var(--panel)", borderBottom: "1px solid var(--line)", display: "flex", position: "sticky", top: 0, zIndex: 10 }}>
-        {(role === "viewer" ? ["Saved", "Liked", "Following"] : ["Reports", "Drafts", "Saved"]).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            style={{
-              flex: 1,
-              height: "44px",
-              background: "none",
-              border: "none",
-              color: activeTab === tab ? "var(--chrome)" : "var(--chrome-soft)",
-              fontFamily: "Archivo, sans-serif",
-              fontWeight: 600,
-              fontSize: "13px",
-              borderBottom: activeTab === tab ? "2px solid var(--brand)" : "none",
-              cursor: "pointer",
-            }}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {/* Tab Content */}
-      <div style={{ padding: "12px" }}>
-        {activeTab === "Reports" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "2px" }}>
-              {([] as Array<{ title: string; views: string; bg: string; status: string }>).map((item, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => item.status === "rejected" && setExpandedRejected(!expandedRejected)}
-                  style={{
-                    aspectRatio: "9/16",
-                    backgroundColor: item.bg,
-                    padding: "6px",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                    position: "relative",
-                    cursor: item.status === "rejected" ? "pointer" : "default",
-                  }}
-                >
-                  {item.status === "in_review" && (
-                    <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--chrome)", backgroundColor: "rgba(0,0,0,0.6)", border: "1px solid var(--chrome)", padding: "2px 4px", borderRadius: "4px" }}>
-                      IN REVIEW
-                    </span>
-                  )}
-                  {item.status === "rejected" && (
-                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#FFFFFF", backgroundColor: "var(--stop)", padding: "2px 4px", borderRadius: "4px" }}>
-                      REJECTED
-                    </span>
-                  )}
-                  <div style={{ marginTop: "auto" }}>
-                    <p style={{ fontSize: "11px", fontWeight: 600, color: "#E9ECF0", textShadow: "0 1px 3px rgba(0,0,0,0.7)" }}>{item.title}</p>
-                    <span style={{ fontSize: "11px", color: "#E9ECF0" }}>▶ {item.views}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {expandedRejected && (
-              <div style={{ backgroundColor: "var(--panel-2)", borderLeft: "2px solid var(--stop)", padding: "12px", borderRadius: "6px" }}>
-                <h4 style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>Why this was rejected</h4>
-                <p style={{ fontSize: "11px", color: "var(--chrome-soft)", marginTop: "4px" }}>
-                  Footage doesn't match the headline. Re-shoot showing the vehicle and the location board.
-                </p>
-                <span style={{ fontSize: "11px", color: "var(--chrome-soft)", display: "block", marginTop: "6px" }}>Reviewed by @moderator_dgp · 3 days ago</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === "Drafts" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ color: "var(--chrome-soft)", fontSize: "13px", padding: "12px" }}>No drafts yet.</div>
-          </div>
-        )}
-
-        {activeTab === "Following" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {following.length === 0 && (
-              <div style={{ color: "var(--chrome-soft)", fontSize: "13px", padding: "12px" }}>You aren't following any reporters yet.</div>
-            )}
-            {following.map((person) => (
-              <div key={person.id} style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", padding: "12px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <Avatar initial={person.name.charAt(0)} size={40} />
-                  <div>
-                    <div style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>{person.name}</div>
-                    <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>@{person.handle}</div>
-                  </div>
-                </div>
-                <Pill variant="outline" onClick={() => void handleUnfollow(person.id)} style={{ padding: "4px 12px", fontSize: "11px" }}>
-                  Following
-                </Pill>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Settings Sheet */}
-      <Sheet open={settingsOpen} onClose={() => setSettingsOpen(false)} height="84dvh" title="Settings">
-        {!deleteConfirm ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div>
-              <span style={{ fontSize: "11px", color: "var(--chrome-soft)", textTransform: "uppercase" }}>Account</span>
-              <div style={{ backgroundColor: "var(--panel-2)", border: "1px solid var(--line)", borderRadius: "8px", marginTop: "4px" }}>
-                <div style={{ padding: "12px", display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--line)" }}>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>Google account</span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <GoogleMark size={16} />
-                    <span style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>{accountEmail || "Not signed in"}</span>
-                  </div>
-                </div>
-                <div style={{ padding: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>Username</span>
-                  <span style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>{accountHandle ? `@${accountHandle}` : "Not set"}</span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <span style={{ fontSize: "11px", color: "var(--chrome-soft)", textTransform: "uppercase" }}>Preferences</span>
-              <div style={{ backgroundColor: "var(--panel-2)", border: "1px solid var(--line)", borderRadius: "8px", marginTop: "4px" }}>
-                <div style={{ padding: "12px", display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--line)" }}>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>Notifications</span>
-                  <Toggle on={notifications} onChange={setNotifications} />
-                </div>
-                <div style={{ padding: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>Data saver</span>
-                  <Toggle on={dataSaver} onChange={setDataSaver} />
-                </div>
-              </div>
-            </div>
-
-            <Pill variant="outline" onClick={() => { void signOutUser().then(() => { setSettingsOpen(false); window.location.reload(); }); }}>
-              Sign out
-            </Pill>
-            <button onClick={() => setDeleteConfirm(true)} style={{ background: "none", border: "none", color: "var(--stop)", cursor: "pointer", fontSize: "13px" }}>
-              Delete account
-            </button>
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <h3 style={{ fontSize: "18px", color: "var(--chrome)", fontWeight: 700 }}>Delete your account?</h3>
-            <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>Your reports, comments, and followers will be removed. This can't be undone.</p>
-            <Pill variant="stop" disabled={busy} onClick={() => void handleDeleteAccount()}>
-              {busy ? "Deleting…" : "Delete account"}
-            </Pill>
-            <Pill variant="outline" onClick={() => setDeleteConfirm(false)}>
-              Keep my account
-            </Pill>
-          </div>
-        )}
-      </Sheet>
-
-      {accountMessage && <Toast message={accountMessage} onClose={() => setAccountMessage("")} />}
-
-      {/* Account Switcher Sheet */}
-      <Sheet open={switcherOpen} onClose={() => setSwitcherOpen(false)} height="40dvh" title="Switch account">
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <div
-            style={{ backgroundColor: "var(--panel-2)", border: "1px solid var(--line)", padding: "12px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}
-            onClick={() => {
-              onSelectTenant("gplus");
-              setSwitcherOpen(false);
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <Avatar initial={accountName.charAt(0).toUpperCase()} size={40} />
-              <div>
-                <div style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>{accountName}</div>
-                <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>{accountEmail || `G+ India News · ${role}`}</div>
-              </div>
-            </div>
-            <span style={{ color: "var(--brand)" }}>✓</span>
-          </div>
-
-          <Pill variant="outline" onClick={() => { void signOutUser().then(() => signInWithGoogle()); }}>+ Add account</Pill>
-        </div>
-      </Sheet>
     </div>
   );
 }
@@ -1362,7 +800,7 @@ function relativeTime(ms: number | null): string {
 }
 
 export function ScreenC() {
-  const [districts, setDistricts] = useState<string[]>(["Durgapur", "Asansol"]);
+  const [districts, setDistricts] = useState<string[]>([]);
   const [activeFilter, setActiveFilter] = useState("Waiting");
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -1375,6 +813,7 @@ export function ScreenC() {
   const [reviewed, setReviewed] = useState<{ approved: ReviewedVideo[]; rejected: ReviewedVideo[] }>({ approved: [], rejected: [] });
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false); // only admins may suspend
   const [reportsFor, setReportsFor] = useState<{ name: string; items: Awaited<ReturnType<typeof platform.listCreatorVideos>> } | null>(null);
 
   // Firestore only hands the pending queue to a moderator whose scope covers
@@ -1405,10 +844,12 @@ export function ScreenC() {
       }
       setLoading(true);
       void loadQueue();
+      void getCurrentUserRole().then((r) => setIsAdmin(r === "admin" || r === "superadmin"));
     });
   }, []);
 
-  // The district pills narrow the queue to the scopes the moderator ticked.
+  // Pills narrow the queue to chosen districts; none chosen shows all of it.
+  const queueDistricts = [...new Set(pending.map((item) => item.district))].sort();
   const queue = pending.filter((item) => {
     if (districts.length === 0) return true;
     return districts.some((d) => d.toLowerCase() === item.district.toLowerCase());
@@ -1467,7 +908,7 @@ export function ScreenC() {
   // Keyboard navigation shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (rejectModalOpen) return;
+      if (rejectModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "j" || e.key === "J") {
         setFocusedIndex((prev) => Math.min(prev + 1, visibleQueue.length - 1));
       } else if (e.key === "k" || e.key === "K") {
@@ -1496,7 +937,7 @@ export function ScreenC() {
           minHeight: "56px",
           backgroundColor: "var(--panel)",
           borderBottom: "1px solid var(--line)",
-          padding: compact ? "10px 12px" : "0 20px",
+          padding: compact ? "10px 12px 10px 104px" : "0 20px 0 104px", // clears the fixed Home button
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -1511,23 +952,19 @@ export function ScreenC() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          {["Durgapur", "Asansol"].map((d) => (
+          {queueDistricts.length > 1 && queueDistricts.map((d) => (
             <Pill
               key={d}
               variant={districts.includes(d) ? "brand" : "outline"}
               onClick={() => setDistricts((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]))}
               style={{ padding: "4px 12px", fontSize: "11px" }}
             >
-              {d}
+              {districtName(d)}
             </Pill>
           ))}
-          <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Your scope · set by admin</span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <span>🔔</span>
-          <Avatar initial="M" size={32} />
-          {!isMobile && <span style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>@moderator_dgp</span>}
         </div>
       </div>
 
@@ -1608,7 +1045,7 @@ export function ScreenC() {
                   <div key={item.id} style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px", padding: "12px" }}>
                     <div style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>{item.headline}</div>
                     <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>
-                      {item.handle} · {item.district} · {relativeTime(item.reviewedAt)}
+                      {item.handle} · {districtName(item.district)} · {relativeTime(item.reviewedAt)}
                     </span>
                   </div>
                 ))
@@ -1621,7 +1058,7 @@ export function ScreenC() {
               <Logo height={40} />
               <h3 style={{ fontSize: "18px", color: "var(--chrome)" }}>Queue clear</h3>
               <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>
-                Nothing waiting in {districts.length > 0 ? districts.join(" or ") : "your districts"} right now.
+                Nothing waiting in {districts.length > 0 ? districts.map(districtName).join(" or ") : "your districts"} right now.
               </p>
             </div>
           ) : (
@@ -1658,7 +1095,7 @@ export function ScreenC() {
                     <h3 style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 600 }}>{item.headline}</h3>
                     <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>{item.description}</p>
                     <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>
-                      {item.handle} · {item.district} · {relativeTime(item.createdAt)}
+                      {item.handle} · {districtName(item.district)} · {relativeTime(item.createdAt)}
                       {item.escalated ? " · escalated" : ""}
                     </span>
 
@@ -1731,34 +1168,19 @@ export function ScreenC() {
           {activeItem && (
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                <Avatar initial="B" size={48} ring />
+                <Avatar initial={(activeItem.creatorName || "R").charAt(0)} size={48} ring />
                 <div>
                   <div style={{ fontSize: "15px", color: "var(--chrome)", fontWeight: 700 }}>{activeItem.creatorName}</div>
                   <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>{activeItem.handle}</div>
                 </div>
               </div>
 
-              <div>
-                <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Trust score</span>
-                <div style={{ fontSize: "24px", color: "var(--chrome)", fontWeight: 700 }}>82%</div>
-                <div style={{ width: "100%", height: "6px", backgroundColor: "var(--line)", borderRadius: "999px", marginTop: "4px" }}>
-                  <div style={{ width: "82%", height: "100%", backgroundColor: "var(--pass)", borderRadius: "999px" }} />
-                </div>
-              </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Approved</span>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>384</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>Rejected</span>
-                  <span style={{ fontSize: "13px", color: "var(--chrome)" }}>11</span>
-                </div>
-              </div>
+              {activeItem.playbackUrl
+                ? <div style={{ position: "relative", width: "100%", aspectRatio: "9/16", maxHeight: "420px", borderRadius: "8px", overflow: "hidden" }}><Player key={activeItem.id} src={activeItem.playbackUrl} active dataSaver={false} onError={() => setToast({ msg: "This video could not be played.", tone: "stop" })} /></div>
+                : <p style={{ fontSize: "13px", color: "var(--warn)" }}>No video file is attached to this report.</p>}
 
               <Pill variant="outline" disabled={working} onClick={() => handleViewReports(activeItem)}>View all reports</Pill>
-              <Pill variant="stop" disabled={working} onClick={() => handleSuspend(activeItem)}>Suspend reporter</Pill>
+              {isAdmin && <Pill variant="stop" disabled={working} onClick={() => handleSuspend(activeItem)}>Suspend reporter</Pill>}
             </div>
           )}
         </div>
@@ -1821,7 +1243,7 @@ export function ScreenC() {
             <div key={report.id} style={{ backgroundColor: "var(--panel-2)", border: "1px solid var(--line)", borderRadius: "8px", padding: "10px" }}>
               <div style={{ fontSize: "13px", color: "var(--chrome)", fontWeight: 600 }}>{report.headline}</div>
               <span style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>
-                {report.status} · {report.district} · {relativeTime(report.createdAt)}
+                {report.status} · {districtName(report.district)} · {relativeTime(report.createdAt)}
               </span>
             </div>
           ))}
@@ -1842,7 +1264,9 @@ export function ScreenD({
   onSelectTenant,
   adPlacements,
   onChangeAdPlacements,
+  onOpenNewsroom,
 }: {
+  onOpenNewsroom: () => void;
   activeTenant: string;
   onSelectTenant: (id: string) => void;
   adPlacements?: AdPlacements;
@@ -1854,34 +1278,44 @@ export function ScreenD({
     onChangeAdPlacements?.(updated);
     void platform.saveAdPlacements(activeTenant, updated as unknown as Record<string, unknown>).catch((error) => setAdminMessage(error instanceof Error ? error.message : "Unable to save ad settings."));
   };
-  const [nav, setNav] = useState("Overview");
+  const [nav, setNav] = useState("Users");
   const [tenantDropdown, setTenantDropdown] = useState(false);
   const [categories, setCategories] = useState<{ id: string; label: string; emoji: string; color: string }[]>([]);
-  const [adminUsers, setAdminUsers] = useState<{ name: string; handle: string; role: string; trust: number }[]>([]);
+  const [adminUsers, setAdminUsers] = useState<{ name: string; handle: string; role: string }[]>([]);
   const [adminRows, setAdminRows] = useState<{ id: string; [key: string]: unknown }[]>([]);
   const [adminMessage, setAdminMessage] = useState("");
 
   useEffect(() => {
+    // A slow answer for the previous tab must not fill this one.
+    let stale = false;
+    setAdminRows([]);
     const load = async () => {
       try {
         if (nav === "Users") {
           const users = await platform.list("users");
-          setAdminUsers(users.map((user) => ({ name: String(user.displayName ?? user.email ?? user.id), handle: String(user.email ?? user.id), role: String(user.role ?? "viewer"), trust: Number(user.trust ?? 0) })));
+          const members = new Map((await platform.list("memberships")).map((m) => [m.uid, String(m.position || m.role)]));
+          setAdminUsers(users.map((user) => ({ name: String(user.displayName ?? user.email ?? user.id), handle: String(user.email ?? user.id), role: (members.get(user.id) ?? "reader").replace(/_/g, " ") })));
         } else if (nav === "Categories") {
           const rows = await platform.list("categories");
           setCategories(rows.filter((row) => !row.tenantId || row.tenantId === activeTenant).map((row) => ({ id: row.id, label: String(row.label ?? row.id), emoji: String(row.emoji ?? "🗂️"), color: String(row.color ?? "#E01B22") })));
         } else if (nav === "Reporter approvals") {
-          setAdminRows(await platform.list("reporterRequests"));
+          const rows = await platform.list("reporterRequests");
+          if (!stale) setAdminRows(rows);
         } else if (nav === "Content") {
-          setAdminRows(await platform.list("videos"));
+          const rows = await platform.list("videos");
+          if (!stale) setAdminRows(rows);
         } else if (nav === "Districts") {
-          setAdminRows(await platform.list("districts"));
+          const rows = await platform.list("districts");
+          if (!stale) setAdminRows(rows);
         } else if (nav === "Moderators") {
-          setAdminRows((await platform.list("memberships")).filter((row) => row.role === "moderator" || row.role === "admin" || row.role === "superadmin"));
+          const rows = (await platform.list("memberships")).filter((row) => row.role === "moderator" || row.role === "admin" || row.role === "superadmin");
+          if (!stale) setAdminRows(rows);
         }
       } catch (error) { setAdminMessage(error instanceof Error ? error.message : "Unable to load Firestore data."); }
     };
-    void load();
+    // Wait for the session: a refresh lands here before Firebase restores it.
+    void authReady.then((user) => { if (user) void load(); });
+    return () => { stale = true; };
   }, [nav, activeTenant]);
   const [newCat, setNewCat] = useState({ label: "", emoji: "🗂️", color: "#E01B22" });
   const [brandColor, setBrandColor] = useState(
@@ -1905,7 +1339,7 @@ export function ScreenD({
   return (
     <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--void)" }}>
       {/* Top Bar */}
-      <div style={{ height: "56px", backgroundColor: "var(--panel)", borderBottom: "1px solid var(--line)", padding: compact ? "0 12px" : "0 20px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ height: "56px", backgroundColor: "var(--panel)", borderBottom: "1px solid var(--line)", padding: compact ? "0 12px 0 104px" : "0 20px 0 104px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ position: "relative" }}>
           <button
             onClick={() => setTenantDropdown(!tenantDropdown)}
@@ -1937,8 +1371,7 @@ export function ScreenD({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <Avatar initial="S" size={32} />
-          <span style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>@superadmin</span>
+          <Pill variant="brand" onClick={onOpenNewsroom}>Newsroom</Pill>
         </div>
       </div>
 
@@ -1958,7 +1391,7 @@ export function ScreenD({
             overflowX: compact ? "auto" : "visible",
           }}
         >
-          {["Overview", "Districts", "Users", "Categories", "Ad placements", "Reporter approvals", "Moderators", "Content", "Branding", "Settings"].map((item) => (
+          {["Users", "Districts", "Categories", "Ad placements", "Reporter approvals", "Moderators", "Content", "Branding", "Settings"].map((item) => (
             <button
               key={item}
               onClick={() => setNav(item)}
@@ -1987,29 +1420,6 @@ export function ScreenD({
 
         {/* Content Area */}
         <div style={{ flex: compact ? "none" : 1, padding: compact ? "16px" : "24px", overflowY: compact ? "visible" : "auto" }}>
-          {nav === "Overview" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-              <h1 style={{ fontSize: "24px", color: "var(--chrome)", fontWeight: 700 }}>
-                {activeTenant === "bangla-khabor" ? "Bangla Khabor" : activeTenant === "purvanchal" ? "Purvanchal Live" : "G+ India News"}
-              </h1>
-
-              <div style={{ display: "grid", gridTemplateColumns: compact ? "repeat(2, 1fr)" : "repeat(4, 1fr)", gap: "16px" }}>
-                <div style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", padding: "16px", borderRadius: "8px" }}>
-                  <StatCell label="Reports published" value="0" />
-                </div>
-                <div style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", padding: "16px", borderRadius: "8px" }}>
-                  <StatCell label="Active reporters" value="0" />
-                </div>
-                <div style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", padding: "16px", borderRadius: "8px" }}>
-                  <StatCell label="Total views" value="0" />
-                </div>
-                <div style={{ backgroundColor: "var(--panel)", border: "1px solid var(--line)", padding: "16px", borderRadius: "8px" }}>
-                  <StatCell label="Avg review time" value="—" />
-                </div>
-              </div>
-            </div>
-          )}
-
           {nav === "Users" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               <h2 style={{ fontSize: "24px", color: "var(--chrome)", fontWeight: 700 }}>Users</h2>
@@ -2019,7 +1429,6 @@ export function ScreenD({
                   <tr style={{ borderBottom: "1px solid var(--line)", textTransform: "uppercase", fontSize: "11px", color: "var(--chrome-soft)" }}>
                     <th style={{ padding: "12px", textAlign: "left" }}>User</th>
                     <th style={{ padding: "12px", textAlign: "left" }}>Role</th>
-                    <th style={{ padding: "12px", textAlign: "left" }}>Trust</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2030,7 +1439,6 @@ export function ScreenD({
                         <div style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>{u.handle}</div>
                       </td>
                       <td style={{ padding: "12px" }}>{u.role}</td>
-                      <td style={{ padding: "12px" }}>{u.trust}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2165,16 +1573,14 @@ export function ScreenD({
             <div style={{ display: "flex", flexDirection: "column", gap: "16px", maxWidth: "640px" }}>
               <h2 style={{ fontSize: "24px", color: "var(--chrome)", fontWeight: 700 }}>Ad placements</h2>
               <p style={{ fontSize: "13px", color: "var(--chrome-soft)" }}>
-                Choose where advertiser ads appear across the site. Sponsored cards are drawn from approved ads that match each slot's district and category.
+                Choose where advertiser ads appear across the site. Only approved ads inside their dates appear, to readers in the area each ad was booked for.
               </p>
 
               <div style={{ background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "10px" }}>
                 {([
                   { key: "homeSponsored", label: "Sponsored cards on Home", desc: "Insert sponsored cards into home feed sections." },
                   { key: "districtPages", label: "Sponsored cards on District / Category pages", desc: "Show sponsored cards on region and topic pages." },
-                  { key: "videoDetail", label: "Sponsored card on Video page", desc: "A 'You might like' sponsored card under each video." },
                   { key: "inFeed", label: "In-feed video ads (mobile)", desc: "Full-screen sponsored video every few clips in the mobile feed." },
-                  { key: "banner", label: "Banner between sections", desc: "A banner strip between home sections." },
                 ] as { key: keyof AdPlacements; label: string; desc: string }[]).map((row, i, arr) => (
                   <div key={row.key} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", padding: "14px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none" }}>
                     <div>
@@ -2198,9 +1604,6 @@ export function ScreenD({
                 </div>
               </div>
 
-              <p style={{ fontSize: "11px", color: "var(--chrome-soft)" }}>
-                Changes preview live on the Home portal. In production they persist per tenant via <code>updateAdPlacements</code>.
-              </p>
             </div>
           )}
 
@@ -2235,7 +1638,7 @@ export function ScreenD({
 // resolve through the SPA rewrite in vercel.json. Six fixed screens don't
 // need react-router — pushState/popstate cover it.
 
-type Screen = "HOME" | "A" | "B" | "C" | "D" | "E";
+type Screen = "HOME" | "A" | "B" | "C" | "D" | "E" | "F";
 
 const SCREEN_PATHS: Record<Screen, string> = {
   HOME: "/",
@@ -2244,11 +1647,12 @@ const SCREEN_PATHS: Record<Screen, string> = {
   C: "/moderation",
   D: "/admin",
   E: "/advertise",
+  F: "/newsroom",
 };
 
 // Screens that only make sense signed in. A signed-out deep link goes to
 // /signin and continues to the intended screen after authentication.
-const PROTECTED_SCREENS = new Set<Screen>(["B", "C", "D"]);
+const PROTECTED_SCREENS = new Set<Screen>(["B", "C", "D", "F"]);
 
 function screenForPath(pathname: string): Screen {
   const path = pathname.replace(/\/+$/, "") || "/";
@@ -2263,6 +1667,9 @@ export default function App() {
   );
   const [tenant, setTenant] = useState<string>("gplus");
   const [adPlacements, setAdPlacements] = useState<AdPlacements>(DEFAULT_AD_PLACEMENTS);
+  useEffect(() => {
+    void api.getAdPlacements({ tenantId: DEFAULT_TENANT }).then((r) => setAdPlacements((p) => ({ ...p, ...(r?.placements as Partial<AdPlacements> | undefined) }))).catch(() => {});
+  }, []);
   // null while Firebase is still restoring the session. Treating that as
   // "signed out" is what sent a just-signed-in reader back to the sign-in
   // screen when they tapped Profile.
@@ -2488,17 +1895,20 @@ export default function App() {
               }}
             >
               {screen === "A" && <ScreenA onComplete={() => go(afterSignIn.current, { replace: true })} />}
-              {screen === "B" && <ScreenB onSelectTenant={setTenant} onNavigate={navigate} />}
+              {screen === "B" && <Account onNavigate={navigate} />}
             </div>
           </div>
         )}
 
         {/* Console Screens C, D & E — responsive multi-column that stacks on mobile */}
-        {(screen === "C" || screen === "D" || screen === "E") && (
+        {(screen === "C" || screen === "D" || screen === "E" || screen === "F") && (
           <div style={{ width: "100%", height: "100%" }}>
+            <Suspense fallback={<p role="status" style={{ padding: "64px 16px" }}>Loading…</p>}>
             {screen === "C" && <ScreenC />}
-            {screen === "D" && <ScreenD activeTenant={tenant} onSelectTenant={setTenant} adPlacements={adPlacements} onChangeAdPlacements={setAdPlacements} />}
-            {screen === "E" && <Advertiser />}
+            {screen === "D" && <ScreenD activeTenant={tenant} onSelectTenant={setTenant} adPlacements={adPlacements} onChangeAdPlacements={setAdPlacements} onOpenNewsroom={() => go("F")} />}
+            {screen === "F" && <Newsroom onSignIn={() => navigate("A")} />}
+            {screen === "E" && <Advertiser onSignIn={() => { afterSignIn.current = "E"; navigate("A"); }} />}
+            </Suspense>
           </div>
         )}
       </div>

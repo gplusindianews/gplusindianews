@@ -11,8 +11,9 @@ import {
   signOut,
   User,
 } from "firebase/auth";
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit as firestoreLimit, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit as firestoreLimit, orderBy, query, type QueryConstraint, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { auth, db, firebaseEnabled, DEFAULT_TENANT } from "./firebase";
+import type { SponsoredAd } from "./adConfig";
 
 export { firebaseEnabled, DEFAULT_TENANT };
 export type { User };
@@ -219,7 +220,11 @@ export const api = {
   async getFeed(input: { tenantId: string; districtId: string; scope?: string; cursor?: number | null; limit?: number }): Promise<{ items: FeedItem[]; nextCursor: number | null }> {
     if (!db) return { items: [], nextCursor: null };
     try {
-      const snapshot = await getDocs(query(collection(db, "videos"), where("status", "==", "published"), firestoreLimit(100)));
+      const videos = collection(db, "videos");
+      // Newest first needs the tenantId/status/publishedAt index; until that is
+      // deployed, fall back to an unordered page rather than an empty feed.
+      const snapshot = await getDocs(query(videos, where("tenantId", "==", input.tenantId), where("status", "==", "published"), orderBy("publishedAt", "desc"), firestoreLimit(100)))
+        .catch(() => getDocs(query(videos, where("status", "==", "published"), firestoreLimit(100))));
       const items = snapshot.docs
         .filter((entry) => {
           const data = entry.data();
@@ -287,10 +292,41 @@ function requireDatabase() {
   return db;
 }
 
+/**
+ * Runs a video query inside the caller's moderation scope. A moderator limited
+ * to districts may only ask for those, and `in` takes at most 30 at a time.
+ */
+async function scopedVideos(tenantId: string, max: number, ...filters: QueryConstraint[]) {
+  const database = requireDatabase();
+  const member = (await getDoc(doc(database, "memberships", `${auth!.currentUser!.uid}_${tenantId}`))).data();
+  const districts: string[] = member?.role === "moderator" ? member.districtScope ?? [] : [];
+  const scopes: QueryConstraint[][] = districts.length === 0 ? [[]] : [];
+  for (let i = 0; i < districts.length; i += 30) scopes.push([where("districtId", "in", districts.slice(i, i + 30))]);
+  const pages = await Promise.all(scopes.map((scope) =>
+    getDocs(query(collection(database, "videos"), where("tenantId", "==", tenantId), ...filters, ...scope, firestoreLimit(max)))));
+  return pages.flatMap((page) => page.docs);
+}
+
 export const platform = {
+  /** Approved ads inside their dates, always shown with a SPONSORED label. */
+  async listLiveAds(tenantId: string): Promise<SponsoredAd[]> {
+    if (!db) return [];
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await getDocs(query(collection(db, "ads"), where("tenantId", "==", tenantId), where("review", "==", "approved"), firestoreLimit(50)));
+      return rows.docs.map((d) => d.data())
+        .filter((d) => d.status === "active" && (!d.start || d.start <= today) && (!d.end || d.end >= today) && /^https:\/\//.test(d.url))
+        .map((d) => ({ headline: String(d.headline), advertiser: String(d.advertiserName ?? ""), cta: String(d.cta ?? "Learn more"), url: String(d.url), imageUrl: String(d.imageUrl ?? ""), stateId: String(d.stateId ?? ""), districtId: String(d.districtId ?? "") }));
+    } catch (error) {
+      console.warn("Unable to load ads", error);
+      return [];
+    }
+  },
   async list(name: "users" | "categories" | "districts" | "videos" | "memberships" | "reporterRequests" | "campaigns" | "ads") {
     const database = requireDatabase();
-    const snapshots = await getDocs(collection(database, name));
+    // Rules are not filters: a list must ask only for rows it may read.
+    const field = name === "users" ? "defaultTenantId" : "tenantId";
+    const snapshots = await getDocs(query(collection(database, name), where(field, "==", DEFAULT_TENANT)));
     return snapshots.docs.map((entry) => ({ id: entry.id, ...entry.data() })) as AdminRecord[];
   },
   async saveCategory(tenantId: string, category: { id: string; label: string; emoji: string; color: string }) {
@@ -352,11 +388,11 @@ export const platform = {
       await setDoc(doc(database, "memberships", `${String(data.uid)}_${String(data.tenantId)}`), { uid: data.uid, tenantId: data.tenantId, role: "reporter", status: "active", districtScope: data.districtId ? [data.districtId] : [] }, { merge: true });
     }
   },
-  async postNews(input: { headline: string; districtId: string; category: string; playbackUrl?: string; tenantId: string }) {
+  async postNews(input: { headline: string; districtId: string; category: string; playbackUrl?: string; thumbnailUrl?: string; tenantId: string }) {
     const database = requireDatabase();
     const user = auth!.currentUser!;
     const role = await getCurrentUserRole();
-    return addDoc(collection(database, "videos"), { ...input, creatorId: user.uid, creatorName: user.displayName ?? "", creatorHandle: user.email?.split("@")[0] ?? "", status: role === "admin" || role === "superadmin" ? "published" : "pending", publishedAt: serverTimestamp(), viewCount: 0, likeCount: 0, commentCount: 0 });
+    return addDoc(collection(database, "videos"), { ...input, creatorId: user.uid, creatorName: user.displayName ?? "", creatorHandle: user.email?.split("@")[0] ?? "", status: role === "admin" || role === "superadmin" ? "published" : "pending", createdAt: serverTimestamp(), publishedAt: serverTimestamp(), viewCount: 0, likeCount: 0, commentCount: 0 });
   },
   async moderateVideo(videoId: string, status: "published" | "rejected", reason?: string) {
     await updateDoc(doc(requireDatabase(), "videos", videoId), {
@@ -374,8 +410,8 @@ export const platform = {
   // moderator (or above) whose district scope covers them.
   async listPendingVideos(tenantId: string): Promise<PendingVideo[]> {
     const database = requireDatabase();
-    const snapshots = await getDocs(query(collection(database, "videos"), where("status", "==", "pending"), firestoreLimit(50)));
-    return snapshots.docs
+    const snapshots = await scopedVideos(tenantId, 50, where("status", "==", "pending"));
+    return snapshots
       .filter((entry) => !entry.data().tenantId || entry.data().tenantId === tenantId)
       .map((entry) => {
         const data = entry.data();
@@ -391,6 +427,7 @@ export const platform = {
           durationSec: typeof data.durationSec === "number" ? data.durationSec : null,
           flags: Array.isArray(data.autoFlags) ? data.autoFlags.map(String) : [],
           escalated: Boolean(data.escalated),
+          playbackUrl: data.playbackUrl ? String(data.playbackUrl) : null,
           createdAt: typeof data.createdAt?.toMillis === "function" ? data.createdAt.toMillis() : null,
         };
       })
@@ -406,8 +443,9 @@ export const platform = {
     const since = midnight.getTime();
 
     const read = async (status: "published" | "rejected"): Promise<ReviewedVideo[]> => {
-      const snapshots = await getDocs(query(collection(database, "videos"), where("status", "==", status), firestoreLimit(100)));
-      return snapshots.docs
+      // Only today's decisions, so a busy archive cannot push them out.
+      const snapshots = await scopedVideos(tenantId, 100, where("status", "==", status), where("reviewedAt", ">=", midnight));
+      return snapshots
         .map((entry) => {
           const data = entry.data();
           const reviewedAt = typeof data.reviewedAt?.toMillis === "function" ? data.reviewedAt.toMillis() : null;
@@ -449,14 +487,18 @@ export const platform = {
   // "View all reports" panel.
   async listCreatorVideos(creatorId: string) {
     const database = requireDatabase();
-    const snapshots = await getDocs(query(collection(database, "videos"), where("creatorId", "==", creatorId), firestoreLimit(50)));
-    return snapshots.docs
+    const filter = where("creatorId", "==", creatorId);
+    const snapshots = creatorId === auth?.currentUser?.uid
+      ? (await getDocs(query(collection(database, "videos"), filter, firestoreLimit(50)))).docs
+      : await scopedVideos(DEFAULT_TENANT, 50, filter);
+    return snapshots
       .map((entry) => {
         const data = entry.data();
         return {
           id: entry.id,
           headline: String(data.headline ?? data.title ?? "Untitled report"),
           status: String(data.status ?? "pending"),
+          reason: String(data.rejectionReason ?? ""),
           district: String(data.districtId ?? ""),
           createdAt: typeof data.createdAt?.toMillis === "function" ? data.createdAt.toMillis() : null,
         };
@@ -537,7 +579,7 @@ export const platform = {
   async listComments(videoId: string): Promise<VideoComment[]> {
     if (!db) return [];
     try {
-      const snapshots = await getDocs(query(collection(db, "videos", videoId, "comments"), firestoreLimit(100)));
+      const snapshots = await getDocs(query(collection(db, "videos", videoId, "comments"), where("status", "==", "visible"), firestoreLimit(100)));
       return snapshots.docs
         .map((entry) => {
           const data = entry.data();
@@ -586,6 +628,7 @@ export type PendingVideo = {
   durationSec: number | null;
   flags: string[];
   escalated: boolean;
+  playbackUrl: string | null;
   createdAt: number | null;
 };
 
