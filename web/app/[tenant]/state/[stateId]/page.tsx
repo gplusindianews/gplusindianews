@@ -12,7 +12,8 @@ function title(id: string): string {
   return id.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+export async function generateMetadata(props: { params: Promise<Params> }): Promise<Metadata> {
+  const params = await props.params;
   const name = title(params.stateId);
   const videos = await getVideos({ tenantId: params.tenant, state: params.stateId, limit: 1 });
   return {
@@ -23,7 +24,8 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   };
 }
 
-export default async function StatePage({ params }: { params: Params }) {
+export default async function StatePage(props: { params: Promise<Params> }) {
+  const params = await props.params;
   const videos = await getVideos({ tenantId: params.tenant, state: params.stateId, limit: 48 });
   const name = title(params.stateId);
 

@@ -18,7 +18,8 @@ function metaDescription(v: NonNullable<Awaited<ReturnType<typeof getVideo>>>): 
   return `${v.headline} — ${bits ? `${bits}. ` : ""}Watch the report on ${SITE_NAME}.`;
 }
 
-export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+export async function generateMetadata(props: { params: Promise<Params> }): Promise<Metadata> {
+  const params = await props.params;
   const v = await getVideo(params.videoId);
   if (!v) return { title: "Video not found", robots: { index: false, follow: false } };
   const img = v.thumbnailUrl ?? `https://picsum.photos/seed/gplus-${v.seed}/1200/630`;
@@ -37,7 +38,8 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   };
 }
 
-export default async function VideoPage({ params }: { params: Params }) {
+export default async function VideoPage(props: { params: Promise<Params> }) {
+  const params = await props.params;
   const v = await getVideo(params.videoId);
   if (!v) notFound();
 
