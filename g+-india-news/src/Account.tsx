@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { DEFAULT_TENANT, deleteAccount, getCurrentUserRole, onAuthChange, platform, signOutUser, type AccountRole, type FollowedCreator, type User } from "./api";
 import { Btn, Card, Field, Status, input } from "./deskUi";
 import { loadAccess } from "./newsroomData";
-import { POSITIONS, hasAnyDesk, type Access } from "./roles";
+import { POSITIONS, deskFor, hasAnyDesk, type Access } from "./roles";
 import { STATES, districtName, districtsOf } from "./places";
 import { usePrefs } from "./prefs";
 
@@ -69,8 +69,8 @@ export default function Account({ onNavigate }: { onNavigate: (screen: "C" | "D"
         <Card>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <Btn main onClick={() => onNavigate("F")}>Open newsroom</Btn>
-            {["moderator", "admin", "superadmin"].includes(role) && <Btn onClick={() => onNavigate("C")}>Video review queue</Btn>}
-            {["admin", "superadmin"].includes(role) && <Btn onClick={() => onNavigate("D")}>Admin console</Btn>}
+            {access && deskFor(access).videos && <Btn onClick={() => onNavigate("C")}>Video review queue</Btn>}
+            {access && (deskFor(access).staff || deskFor(access).settings) && ["admin", "superadmin"].includes(role) && <Btn onClick={() => onNavigate("D")}>Admin console</Btn>}
           </div>
         </Card>
       )}
