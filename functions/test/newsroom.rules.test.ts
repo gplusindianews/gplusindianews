@@ -260,4 +260,52 @@ describe("finance", () => {
     await assertSucceeds(getDocs(query(collection(guest(), "ads"), where("tenantId", "==", T), where("review", "==", "approved"))));
     await assertFails(updateDoc(doc(as("adm"), "ads/b9"), { url: "https://other.in" }));
   });
+
+  describe("AI account with owner access", () => {
+    const ai = (blocked: string[]) => seed(`memberships/bot_${T}`, { uid: "bot", tenantId: T, role: "admin", position: "ai_owner", status: "active", stateScope: [], districtScope: [], blocked });
+    const settings = () => setDoc(doc(as("bot"), `siteSettings/${T}`), { globalEnabled: true });
+    const hire = (uid: string, blocked?: string[]) => setDoc(doc(as("bot"), `memberships/${uid}_${T}`), { uid, tenantId: T, role: "reporter", position: "reporter", status: "active", ...(blocked ? { blocked } : {}) });
+    const approve = () => commit("bot", "payouts/bp", { status: "approved", approvedBy: "bot" });
+    const users = () => getDocs(query(collection(as("bot"), "users"), where("defaultTenantId", "==", T)));
+    const video = () => updateDoc(doc(as("bot"), "videos/bv"), { status: "published" });
+    beforeEach(async () => {
+      await seed("payouts/bp", { tenantId: T, payee: "x", amount: 100, status: "pending", createdBy: "someone" });
+      await seed("users/u1", { uid: "u1", defaultTenantId: T, email: "x" });
+      await seed("articles/s1", article());
+      await seed("videos/bv", { tenantId: T, districtId: "durgapur", creatorId: "c", status: "pending" });
+    });
+
+    it("can do everything an owner can", async () => {
+      await ai([]);
+      await assertSucceeds(approve());
+      await assertSucceeds(settings());
+      await assertSucceeds(users());
+      await assertSucceeds(publish("bot"));
+      await assertSucceeds(video());
+    });
+
+    it("loses exactly the blocked parts", async () => {
+      const blocked = ["payouts", "settings", "staff", "review", "videos"];
+      await ai(blocked);
+      for (const work of [approve, settings, users, video, () => hire("n1", blocked), () => publish("bot")]) await assertFails(work());
+      await assertSucceeds(getDoc(doc(as("bot"), "payouts/bp"))); // the rest of finance stays open
+    });
+
+    it("cannot get round a block", async () => {
+      await ai(["finance"]);
+      await assertFails(getDoc(doc(as("bot"), "payouts/bp")));
+      await assertFails(approve());
+      await assertFails(hire("n2")); // new staff inherit the blocks
+      await assertSucceeds(hire("n2", ["finance"]));
+      await assertFails(updateDoc(doc(as("bot"), `memberships/n2_${T}`), { blocked: [] }));
+      await assertFails(updateDoc(doc(as("bot"), `memberships/bot_${T}`), { blocked: [] }));
+      await assertSucceeds(updateDoc(doc(as("boss"), `memberships/bot_${T}`), { blocked: [] }));
+    });
+
+    it("is appointed only by a superadmin", async () => {
+      const appoint = (by: string, role: string) => setDoc(doc(as(by), `memberships/x_${T}`), { uid: "x", tenantId: T, role, position: "ai_owner", status: "active" });
+      await assertFails(appoint("adm", "moderator"));
+      await assertSucceeds(appoint("boss", "admin"));
+    });
+  });
 });

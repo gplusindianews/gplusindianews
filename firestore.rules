@@ -20,27 +20,32 @@ service cloud.firestore {
       return hasMembership(tenantId) && active(tenantId) && rank(role(tenantId)) >= rank(r);
     }
     function inScope(tenantId, districtId) {
-      return atLeast(tenantId, 'admin') ||
-             (atLeast(tenantId, 'moderator') &&
+      return adminFor(tenantId, 'videos') ||
+             (atLeast(tenantId, 'moderator') && !atLeast(tenantId, 'admin') && allowed(tenantId, 'videos') &&
               (member(tenantId).districtScope.size() == 0 ||
                districtId in member(tenantId).districtScope));
     }
+
+    // A superadmin can switch off single desks for one person (or AI account)
+    // through `blocked` on the membership. It wins over role and position.
+    function allowed(t, desk) { return !(desk in member(t).get('blocked', [])); }
+    function adminFor(t, desk) { return atLeast(t, 'admin') && allowed(t, desk); }
 
     // ---- Desk positions ----
     // `role` stays the platform rank; `position` is the person's job and grants
     // the desk permissions below. Mirrored for the UI in src/roles.ts.
     // Each check reads the membership once: rules stop at 1000 evaluated
     // expressions per write. A missing membership errors, which denies.
-    function holds(t, roles, positions) {
+    function holds(t, desk, roles, positions) {
       let m = member(t);
-      return m.status == 'active' && (m.role in roles || m.get('position', '') in positions);
+      return m.status == 'active' && !(desk in m.get('blocked', [])) && (m.role in roles || m.get('position', '') in positions);
     }
-    function isGlobalDesk(t) { return holds(t, ['admin', 'superadmin'], ['editor_in_chief', 'national_editor', 'ai_manager']); }
-    function isCompliance(t) { return holds(t, ['admin', 'superadmin'], ['editor_in_chief', 'compliance_officer']); }
+    function isGlobalDesk(t) { return holds(t, 'global', ['admin', 'superadmin'], ['editor_in_chief', 'national_editor', 'ai_manager']); }
+    function isCompliance(t) { return holds(t, 'compliance', ['admin', 'superadmin'], ['editor_in_chief', 'compliance_officer']); }
     // Money is deliberately not open to every admin.
-    function isApprover(t)   { return holds(t, ['superadmin'], ['owner']); }
-    function isFinance(t)    { return holds(t, ['superadmin'], ['owner', 'finance_manager']); }
-    function isAdsDesk(t)    { return holds(t, ['admin', 'superadmin'], ['owner', 'finance_manager', 'ad_manager', 'sales_executive']); }
+    function isApprover(t)   { return isFinance(t) && holds(t, 'payouts', ['superadmin'], ['owner', 'ai_owner']); }
+    function isFinance(t)    { return holds(t, 'finance', ['superadmin'], ['owner', 'ai_owner', 'finance_manager']); }
+    function isAdsDesk(t)    { return holds(t, 'ads', ['admin', 'superadmin'], ['owner', 'finance_manager', 'ad_manager', 'sales_executive']); }
     function covers(m, d) {
       return d.kind != 'global'
         && ((m.get('position', '') == 'state_editor' && d.stateId in m.get('stateScope', []))
@@ -48,7 +53,7 @@ service cloud.firestore {
     }
     function reviews(t, d) {
       let m = member(t);
-      return m.status == 'active' && (m.role in ['admin', 'superadmin']
+      return m.status == 'active' && !((d.kind == 'global' ? 'global' : 'review') in m.get('blocked', [])) && (m.role in ['admin', 'superadmin']
         || m.get('position', '') in ['editor_in_chief', 'national_editor'] || covers(m, d));
     }
     function sees(t, d) {
@@ -66,7 +71,7 @@ service cloud.firestore {
 
     match /tenants/{tenantId} {
       allow read: if resource.data.status == 'active';
-      allow update: if atLeast(tenantId, 'admin')
+      allow update: if adminFor(tenantId, 'settings')
                     && request.resource.data.diff(resource.data).affectedKeys()
                          .hasOnly(['name','brandColor','logoSvg','tagline','districts']);
       allow create, delete: if false;   // superadmin via Cloud Function only
@@ -74,13 +79,13 @@ service cloud.firestore {
 
     match /districts/{districtId} {
       allow read: if resource.data.status == 'active' || hasMembership(resource.data.tenantId);
-      allow create: if auth_() != null && atLeast(request.resource.data.tenantId, "admin");
-      allow update, delete: if auth_() != null && atLeast(resource.data.tenantId, "admin");
+      allow create: if auth_() != null && adminFor(request.resource.data.tenantId, 'settings');
+      allow update, delete: if auth_() != null && adminFor(resource.data.tenantId, 'settings');
     }
 
     match /users/{userId} {
       // Profiles hold email addresses: the owner and tenant admins only.
-      allow read: if auth_() != null && (uid() == userId || atLeast(resource.data.defaultTenantId, 'admin'));
+      allow read: if auth_() != null && (uid() == userId || adminFor(resource.data.defaultTenantId, 'staff'));
       allow update: if auth_() != null && uid() == userId
                     && request.resource.data.diff(resource.data).affectedKeys()
                          .hasOnly(['displayName','photoURL','homeDistrictId','languages',
@@ -100,14 +105,20 @@ service cloud.firestore {
         return atLeast(d.tenantId, 'superadmin')
           ? d.role in ['viewer', 'reporter', 'moderator', 'admin']
           : d.role in ['viewer', 'reporter', 'moderator']
-            && !(d.get('position', '') in ['owner', 'publisher_admin', 'editor_in_chief', 'finance_manager']);
+            && !(d.get('position', '') in ['owner', 'ai_owner', 'publisher_admin', 'editor_in_chief', 'finance_manager']);
       }
       allow read: if auth_() != null && (resource.data.uid == uid()
                                         || atLeast(resource.data.tenantId, 'moderator'));
-      allow create: if auth_() != null && atLeast(request.resource.data.tenantId, "admin")
-                    && grantable(request.resource.data);
+      // Someone with blocks passes them on, so they cannot use a second account
+      // to get round them.
+      allow create: if auth_() != null && adminFor(request.resource.data.tenantId, 'staff')
+                    && grantable(request.resource.data)
+                    && request.resource.data.get('blocked', []).hasAll(member(request.resource.data.tenantId).get('blocked', []));
       // Nobody edits their own membership or that of someone at or above their rank.
-      allow update: if auth_() != null && atLeast(resource.data.tenantId, "admin")
+      // Only a superadmin changes blocks.
+      allow update: if auth_() != null && adminFor(resource.data.tenantId, 'staff')
+                    && (atLeast(resource.data.tenantId, 'superadmin')
+                        || request.resource.data.get('blocked', []) == resource.data.get('blocked', []))
                     && resource.data.uid != uid()
                     && rank(resource.data.role) < rank(role(resource.data.tenantId))
                     && request.resource.data.tenantId == resource.data.tenantId
@@ -121,11 +132,11 @@ service cloud.firestore {
                   || resource.data.creatorId == uid()
                   || inScope(resource.data.tenantId, resource.data.districtId);
       allow create: if auth_() != null && request.resource.data.creatorId == uid()
-                    && (request.resource.data.status == "pending" || atLeast(request.resource.data.tenantId, "admin"));
+                    && (request.resource.data.status == "pending" || adminFor(request.resource.data.tenantId, 'videos'));
       allow update: if auth_() != null && inScope(resource.data.tenantId, resource.data.districtId)
                     && request.resource.data.creatorId == resource.data.creatorId
                     && request.resource.data.tenantId == resource.data.tenantId;
-      allow delete: if auth_() != null && atLeast(resource.data.tenantId, "admin");
+      allow delete: if auth_() != null && adminFor(resource.data.tenantId, 'videos');
     }
 
     match /videos/{videoId}/comments/{commentId} {
@@ -175,11 +186,11 @@ service cloud.firestore {
       allow create: if auth_() != null && request.resource.data.uid == uid()
                     && request.resource.data.status == "pending"
                     && requestId == uid() + "_" + request.resource.data.tenantId;
-      allow read: if auth_() != null && (resource.data.uid == uid() || atLeast(resource.data.tenantId, "admin"));
-      allow update: if auth_() != null && atLeast(resource.data.tenantId, "admin")
+      allow read: if auth_() != null && (resource.data.uid == uid() || adminFor(resource.data.tenantId, 'staff'));
+      allow update: if auth_() != null && adminFor(resource.data.tenantId, 'staff')
                     && request.resource.data.uid == resource.data.uid
                     && request.resource.data.tenantId == resource.data.tenantId;
-      allow delete: if auth_() != null && atLeast(resource.data.tenantId, "admin");
+      allow delete: if auth_() != null && adminFor(resource.data.tenantId, 'staff');
     }
 
     match /reports/{reportId} {
@@ -192,17 +203,17 @@ service cloud.firestore {
     // Categories are public to read; only createCategory/deleteCategory write.
     match /categories/{categoryId} {
       allow read: if true;
-      allow create: if auth_() != null && atLeast(request.resource.data.tenantId, "admin");
-      allow update: if auth_() != null && atLeast(resource.data.tenantId, "admin")
+      allow create: if auth_() != null && adminFor(request.resource.data.tenantId, 'settings');
+      allow update: if auth_() != null && adminFor(resource.data.tenantId, 'settings')
                     && request.resource.data.tenantId == resource.data.tenantId;
-      allow delete: if auth_() != null && atLeast(resource.data.tenantId, "admin");
+      allow delete: if auth_() != null && adminFor(resource.data.tenantId, 'settings');
     }
 
     // Ad-placement settings: public read (the portal reads them), admin write
     // only via updateAdPlacements.
     match /adSettings/{tenantId} {
       allow read: if true;
-      allow create, update, delete: if auth_() != null && atLeast(tenantId, "admin");
+      allow create, update, delete: if auth_() != null && adminFor(tenantId, 'settings');
     }
 
     // Advertiser platform. All writes go through Cloud Functions; reads are
@@ -270,10 +281,11 @@ service cloud.firestore {
                     && (request.resource.data.kind == 'global'
                         ? isGlobalDesk(request.resource.data.tenantId)
                         : request.resource.data.kind in ['local', 'national']
+                          && allowed(request.resource.data.tenantId, 'write')
                           && (atLeast(request.resource.data.tenantId, 'reporter') || reviews(request.resource.data.tenantId, request.resource.data)));
       allow update: if auth_() != null && sameIdentity() && text(request.resource.data) && stamped() && (
                       // Author (or the global desk) works on it until it is approved.
-                      ((resource.data.authorId == uid() || (resource.data.kind == 'global' && isGlobalDesk(resource.data.tenantId)))
+                      (((resource.data.authorId == uid() && resource.data.kind != 'global' && allowed(resource.data.tenantId, 'write')) || (resource.data.kind == 'global' && isGlobalDesk(resource.data.tenantId)))
                         && resource.data.status in ['draft', 'review', 'changes']
                         && request.resource.data.status in ['draft', 'review']
                         && !touched(['breaking', 'featured', 'corrections', 'publishAt']))
@@ -309,7 +321,7 @@ service cloud.firestore {
     // Public switches and publisher details.
     match /siteSettings/{tenantId} {
       allow read: if true;
-      allow create, update: if auth_() != null && atLeast(tenantId, 'admin');
+      allow create, update: if auth_() != null && adminFor(tenantId, 'settings');
       allow delete: if false;
     }
 
@@ -332,10 +344,10 @@ service cloud.firestore {
     }
 
     match /partners/{partnerId} {
-      allow read: if auth_() != null && (atLeast(resource.data.tenantId, 'admin') || isFinance(resource.data.tenantId));
-      allow create: if auth_() != null && atLeast(request.resource.data.tenantId, 'admin')
+      allow read: if auth_() != null && (adminFor(resource.data.tenantId, 'partners') || (isFinance(resource.data.tenantId) && allowed(resource.data.tenantId, 'partners')));
+      allow create: if auth_() != null && adminFor(request.resource.data.tenantId, 'partners')
                     && request.resource.data.sharePercent >= 0 && request.resource.data.sharePercent <= 100;
-      allow update: if auth_() != null && atLeast(resource.data.tenantId, 'admin')
+      allow update: if auth_() != null && adminFor(resource.data.tenantId, 'partners')
                     && request.resource.data.tenantId == resource.data.tenantId
                     && request.resource.data.sharePercent >= 0 && request.resource.data.sharePercent <= 100;
       allow delete: if false;

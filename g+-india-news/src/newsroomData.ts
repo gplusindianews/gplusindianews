@@ -148,7 +148,7 @@ export async function loadAccess(): Promise<Access | null> {
     if (!d || d.status !== "active") return null;
     return {
       uid: user.uid, role: d.role as AccountRole, position: (d.position ?? "") as Position,
-      stateScope: d.stateScope ?? [], districtScope: d.districtScope ?? [],
+      stateScope: d.stateScope ?? [], districtScope: d.districtScope ?? [], blocked: d.blocked ?? [],
     };
   } catch {
     return null; // no membership: the rules refuse the read
@@ -290,7 +290,7 @@ export const resolveComplaint = (id: string, status: "acknowledged" | "resolved"
   updateDoc(doc(database(), "complaints", id), { status, resolution, handledBy: me().uid, handledAt: serverTimestamp() });
 export const savePartner = (p: DocumentData) => addDoc(collection(database(), "partners"), { ...p, tenantId: T, status: "active", createdAt: serverTimestamp() });
 export const endPartner = (id: string) => updateDoc(doc(database(), "partners", id), { status: "ended" });
-export const setStaff = (uid: string, fields: { role: AccountRole; position: Position; stateScope: string[]; districtScope: string[] }, isNew: boolean) =>
+export const setStaff = (uid: string, fields: { role: AccountRole; position: Position; stateScope: string[]; districtScope: string[]; blocked?: string[] }, isNew: boolean) =>
   setDoc(doc(database(), "memberships", `${uid}_${T}`), { uid, tenantId: T, status: "active", ...fields, ...(isNew ? { createdAt: serverTimestamp() } : {}) }, { merge: true });
 
 export const requestBooking = (b: DocumentData) =>

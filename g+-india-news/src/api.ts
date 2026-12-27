@@ -385,14 +385,21 @@ export const platform = {
     const data = request.data();
     await updateDoc(requestRef, { status, reviewedAt: serverTimestamp(), reviewedBy: auth!.currentUser!.uid });
     if (status === "approved") {
-      await setDoc(doc(database, "memberships", `${String(data.uid)}_${String(data.tenantId)}`), { uid: data.uid, tenantId: data.tenantId, role: "reporter", status: "active", districtScope: data.districtId ? [data.districtId] : [] }, { merge: true });
+      const target = doc(database, "memberships", `${String(data.uid)}_${String(data.tenantId)}`);
+      // The rules make a reviewer who has blocks pass them on to new members.
+      const own = (await getDoc(doc(database, "memberships", `${auth!.currentUser!.uid}_${String(data.tenantId)}`))).data()?.blocked ?? [];
+      const inherit = own.length > 0 && !(await getDoc(target).then((d) => d.exists(), () => false)) ? { blocked: own } : {};
+      await setDoc(target, { ...inherit, uid: data.uid, tenantId: data.tenantId, role: "reporter", status: "active", districtScope: data.districtId ? [data.districtId] : [] }, { merge: true });
     }
   },
   async postNews(input: { headline: string; districtId: string; category: string; playbackUrl?: string; thumbnailUrl?: string; tenantId: string }) {
     const database = requireDatabase();
     const user = auth!.currentUser!;
     const role = await getCurrentUserRole();
-    return addDoc(collection(database, "videos"), { ...input, creatorId: user.uid, creatorName: user.displayName ?? "", creatorHandle: user.email?.split("@")[0] ?? "", status: role === "admin" || role === "superadmin" ? "published" : "pending", createdAt: serverTimestamp(), publishedAt: serverTimestamp(), viewCount: 0, likeCount: 0, commentCount: 0 });
+    const blocked: string[] = role === "admin" || role === "superadmin"
+      ? (await getDoc(doc(database, "memberships", `${user.uid}_${DEFAULT_TENANT}`))).data()?.blocked ?? [] : [];
+    const direct = (role === "admin" || role === "superadmin") && !blocked.includes("videos");
+    return addDoc(collection(database, "videos"), { ...input, creatorId: user.uid, creatorName: user.displayName ?? "", creatorHandle: user.email?.split("@")[0] ?? "", status: direct ? "published" : "pending", createdAt: serverTimestamp(), publishedAt: serverTimestamp(), viewCount: 0, likeCount: 0, commentCount: 0 });
   },
   async moderateVideo(videoId: string, status: "published" | "rejected", reason?: string) {
     await updateDoc(doc(requireDatabase(), "videos", videoId), {

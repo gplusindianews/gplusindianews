@@ -3,7 +3,7 @@ import { platform, DEFAULT_TENANT, onAuthChange, type AccountRole } from "./api"
 import { Btn, Card, Field, Status, input } from "./deskUi";
 import { hostOf, isSensitive, riskClass } from "./policy";
 import { STATES, districtName, districtsOf, stateName } from "./places";
-import { Access, Desk, POSITIONS, Position, deskFor } from "./roles";
+import { Access, DESKS, Desk, DeskId, POSITIONS, Position, deskFor } from "./roles";
 import * as news from "./newsroomData";
 import type { Lead, Row, SiteSettings, Story, StoryInput, StoryStatus } from "./newsroomData";
 
@@ -210,7 +210,7 @@ function StoryDesk({ ctx, stories, reload, global }: { ctx: Ctx; stories: Story[
 function VideoReport({ ctx }: { ctx: Ctx }) {
   const blank = { headline: "", playbackUrl: "", thumbnailUrl: "", category: "Civic", stateId: "", districtId: "" };
   const [f, setF] = useState(blank);
-  const direct = ["admin", "superadmin"].includes(ctx.access.role);
+  const direct = ["admin", "superadmin"].includes(ctx.access.role) && ctx.desk.videos;
   const ok = f.headline.trim().length >= 5 && f.districtId && /^https:\/\/.+\.(m3u8|mp4)(\?.*)?$/i.test(f.playbackUrl) && (!f.thumbnailUrl || /^https:\/\//.test(f.thumbnailUrl));
   return (
     <Card>
@@ -307,7 +307,7 @@ function Staff({ ctx }: { ctx: Ctx }) {
   const members = useRows<Row>(() => news.loadRows("memberships"), []);
   const [people, setPeople] = useState<Row[]>([]);
   const [find, setFind] = useState("");
-  const [edit, setEdit] = useState<{ uid: string; position: Position; states: string[]; districts: string[]; pick: string } | null>(null);
+  const [edit, setEdit] = useState<{ uid: string; position: Position; states: string[]; districts: string[]; pick: string; blocked: DeskId[] } | null>(null);
   useEffect(() => { void platform.list("users").then((r) => setPeople(r as Row[])).catch((e) => console.warn(e)); }, []);
   const byUid = new Map((members.rows ?? []).map((m) => [m.uid, m]));
   const q = find.trim().toLowerCase();
@@ -321,7 +321,10 @@ function Staff({ ctx }: { ctx: Ctx }) {
     const role: AccountRole = chosen?.rank ?? "viewer";
     const ok = await run(() => news.setStaff(edit.uid, { role, position: edit.position, stateScope: chosen?.scope === "state" ? edit.states : [], 
       // Video review is scoped by district, so a state editor gets every district of the state.
-      districtScope: chosen?.scope === "district" ? edit.districts : chosen?.scope === "state" ? edit.states.flatMap((s) => districtsOf(s).map((d) => d.id)) : []  }, !byUid.has(edit.uid)), "Position saved.");
+      districtScope: chosen?.scope === "district" ? edit.districts : chosen?.scope === "state" ? edit.states.flatMap((s) => districtsOf(s).map((d) => d.id)) : [],
+      // Only a superadmin sets blocks; anyone else passes their own on to new staff.
+      ...(top ? { blocked: chosen ? edit.blocked : [] } : byUid.has(edit.uid) ? {} : { blocked: access.blocked }),
+    }, !byUid.has(edit.uid)), "Position saved.");
     if (ok) { setEdit(null); void members.reload(); }
   };
 
@@ -336,14 +339,22 @@ function Staff({ ctx }: { ctx: Ctx }) {
         return (
           <Card key={p.id}>
             <div style={{ ...row, justifyContent: "space-between" }}>
-              <div style={{ flex: "1 1 220px" }}><strong>{p.displayName}</strong><p style={soft}>{p.email}</p><p style={soft}>{m ? `${POSITIONS.find((x) => x.id === m.position)?.label ?? m.role}${[...(m.stateScope ?? []).map(stateName), ...(m.position === "state_editor" ? [] : (m.districtScope ?? []).map(districtName))].map((x, i) => (i ? ", " : ": ") + x).join("")}` : "Reader"}</p></div>
-              {locked ? <span style={soft}>{p.id === access.uid ? "You" : "Senior to you"}</span> : <Btn onClick={() => setEdit({ uid: p.id, position: (m?.position ?? "") as Position, states: m?.stateScope ?? [], districts: m?.districtScope ?? [], pick: "" })}>Change position</Btn>}
+              <div style={{ flex: "1 1 220px" }}><strong>{p.displayName}</strong><p style={soft}>{p.email}</p><p style={soft}>{m ? `${POSITIONS.find((x) => x.id === m.position)?.label ?? m.role}${[...(m.stateScope ?? []).map(stateName), ...(m.position === "state_editor" ? [] : (m.districtScope ?? []).map(districtName))].map((x, i) => (i ? ", " : ": ") + x).join("")}` : "Reader"}</p>{m?.blocked?.length > 0 && <p style={{ ...soft, color: "#FF9A9E" }}>Blocked: {DESKS.filter((d) => m!.blocked.includes(d.id)).map((d) => d.label).join(", ")}</p>}</div>
+              {locked ? <span style={soft}>{p.id === access.uid ? "You" : "Senior to you"}</span> : <Btn onClick={() => setEdit({ uid: p.id, position: (m?.position ?? "") as Position, states: m?.stateScope ?? [], districts: m?.districtScope ?? [], pick: "", blocked: m?.blocked ?? [] })}>Change position</Btn>}
             </div>
             {edit?.uid === p.id && <div style={{ ...col, marginTop: 12 }}>
               <select aria-label="Position" style={input} value={edit.position} onChange={(e) => setEdit({ ...edit, position: e.target.value as Position })}><option value="">Reader (no staff access)</option>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
               {chosen?.scope && <select aria-label="State" style={input} value={edit.pick} onChange={(e) => setEdit({ ...edit, pick: chosen.scope === "district" ? e.target.value : "", states: chosen.scope === "state" && e.target.value ? toggle(edit.states, e.target.value) : edit.states })}><option value="">{chosen.scope === "state" ? "Add or remove a state" : "State"}</option>{STATES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
               {chosen?.scope === "district" && edit.pick && <select aria-label="District" style={input} value="" onChange={(e) => setEdit({ ...edit, districts: toggle(edit.districts, e.target.value) })}><option value="">Add or remove a district</option>{districtsOf(edit.pick).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}
               {chosen?.scope && <p style={soft}>Covers: {(chosen.scope === "state" ? edit.states.map(stateName) : edit.districts.map(districtName)).join(", ") || "nothing yet"}</p>}
+              {top && chosen && (
+                <fieldset style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
+                  <legend style={soft}>Block access (tick to switch off for this account)</legend>
+                  {DESKS.filter((d) => deskFor({ role: chosen.rank, position: chosen.id, blocked: [] })[d.id]).map((d) => (
+                    <label key={d.id} style={row}><input type="checkbox" checked={edit.blocked.includes(d.id)} onChange={() => setEdit({ ...edit, blocked: toggle(edit.blocked, d.id) as DeskId[] })} /> {d.label}</label>
+                  ))}
+                </fieldset>
+              )}
               <div style={row}><Btn main disabled={busy || (chosen?.scope === "state" && !edit.states.length) || (chosen?.scope === "district" && !edit.districts.length)} onClick={() => void save()}>Save</Btn><Btn onClick={() => setEdit(null)}>Cancel</Btn></div>
             </div>}
           </Card>
@@ -448,7 +459,7 @@ function Finance({ ctx }: { ctx: Ctx }) {
       {payouts.state}
       {payouts.rows?.map((p) => <Card key={p.id}><div style={{ ...row, justifyContent: "space-between" }}>
         <div style={{ flex: "1 1 220px" }}><strong>{p.payee}: {rupees(p.amount)}</strong><p style={soft}>{p.reason}</p></div><Status value={p.status} />
-        {p.status === "pending" && (desk.approvePayouts && p.createdBy !== access.uid ? <><Btn main disabled={busy} onClick={() => act(() => news.movePayout(p.id, "approved"), "Approved.")}>Approve</Btn><Btn danger disabled={busy} onClick={() => act(() => news.movePayout(p.id, "rejected"), "Rejected.")}>Reject</Btn></> : <span style={soft}>Waiting for an owner who did not request it</span>)}
+        {p.status === "pending" && (desk.payouts && p.createdBy !== access.uid ? <><Btn main disabled={busy} onClick={() => act(() => news.movePayout(p.id, "approved"), "Approved.")}>Approve</Btn><Btn danger disabled={busy} onClick={() => act(() => news.movePayout(p.id, "rejected"), "Rejected.")}>Reject</Btn></> : <span style={soft}>Waiting for an owner who did not request it</span>)}
         {p.status === "approved" && <Btn main disabled={busy} onClick={() => act(() => news.movePayout(p.id, "paid"), "Marked paid.")}>Mark paid</Btn>}
       </div></Card>)}
     </div>
@@ -513,7 +524,7 @@ export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
   const items: [string, boolean, () => React.ReactNode][] = [
     ["Overview", true, () => <Overview ctx={ctx} stories={stories} />],
     ["Stories", desk.write || desk.review, () => <StoryDesk ctx={ctx} stories={stories} reload={reload} />],
-    ["Video report", access.role !== "viewer", () => <VideoReport ctx={ctx} />],
+    ["Video report", access.role !== "viewer" && (desk.videos || access.role === "reporter"), () => <VideoReport ctx={ctx} />],
     ["Global desk", desk.global, () => <StoryDesk ctx={ctx} stories={stories} reload={reload} global />],
     ["Complaints", desk.compliance, () => <Complaints ctx={ctx} />],
     ["Ads", desk.ads, () => <AdsDesk ctx={ctx} />],
