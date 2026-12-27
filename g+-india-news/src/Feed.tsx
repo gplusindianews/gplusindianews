@@ -1490,7 +1490,7 @@ export default function Feed() {
                 <div
                   key={item.id}
                   data-id={item.id}
-                  ref={(el) => (slideRefs.current[item.id] = el)}
+                  ref={(el) => { slideRefs.current[item.id] = el; }}
                 >
                   <VideoSlide
                     item={item}

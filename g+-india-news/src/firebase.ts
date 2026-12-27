@@ -1,6 +1,7 @@
 import { initializeApp, FirebaseApp } from "firebase/app";
-import { getAuth, Auth } from "firebase/auth";
-import { getFirestore, Firestore } from "firebase/firestore";
+import { connectAuthEmulator, getAuth, Auth } from "firebase/auth";
+import { connectFirestoreEmulator, getFirestore, Firestore } from "firebase/firestore";
+import { connectFirestoreEmulator as connectLiteEmulator, getFirestore as getLiteFirestore, Firestore as LiteFirestore } from "firebase/firestore/lite";
 import { getFunctions, Functions } from "firebase/functions";
 import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
 
@@ -25,13 +26,22 @@ export const firebaseEnabled = Boolean(config.apiKey && config.projectId);
 let app: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
+let liteInstance: LiteFirestore | null = null;
 let functionsInstance: Functions | null = null;
 
 if (firebaseEnabled) {
   app = initializeApp(config as Record<string, string>);
   authInstance = getAuth(app);
   dbInstance = getFirestore(app);
+  liteInstance = getLiteFirestore(app);
   functionsInstance = getFunctions(app, REGION);
+
+  // Local development against `firebase emulators:start`, never production data.
+  if (env.VITE_FIREBASE_EMULATOR === "true") {
+    connectAuthEmulator(authInstance, "http://127.0.0.1:9099", { disableWarnings: true });
+    connectFirestoreEmulator(dbInstance, "127.0.0.1", 8080);
+    connectLiteEmulator(liteInstance, "127.0.0.1", 8080);
+  }
 
   // App Check — the callables enforce it, so a reCAPTCHA v3 key is required for
   // authenticated calls to succeed.
@@ -53,4 +63,10 @@ if (firebaseEnabled) {
 
 export const auth = authInstance;
 export const db = dbInstance;
+/**
+ * One request per read. Rules that compare with `request.time` need this: the
+ * main client keeps one stream open and is judged by the time it was opened,
+ * so stories published later would be refused until the page is reloaded.
+ */
+export const publicDb = liteInstance;
 export const functions = functionsInstance;

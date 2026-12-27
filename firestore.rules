@@ -26,6 +26,44 @@ service cloud.firestore {
                districtId in member(tenantId).districtScope));
     }
 
+    // ---- Desk positions ----
+    // `role` stays the platform rank; `position` is the person's job and grants
+    // the desk permissions below. Mirrored for the UI in src/roles.ts.
+    // Each check reads the membership once: rules stop at 1000 evaluated
+    // expressions per write. A missing membership errors, which denies.
+    function holds(t, roles, positions) {
+      let m = member(t);
+      return m.status == 'active' && (m.role in roles || m.get('position', '') in positions);
+    }
+    function isGlobalDesk(t) { return holds(t, ['admin', 'superadmin'], ['editor_in_chief', 'national_editor', 'ai_manager']); }
+    function isCompliance(t) { return holds(t, ['admin', 'superadmin'], ['editor_in_chief', 'compliance_officer']); }
+    // Money is deliberately not open to every admin.
+    function isApprover(t)   { return holds(t, ['superadmin'], ['owner']); }
+    function isFinance(t)    { return holds(t, ['superadmin'], ['owner', 'finance_manager']); }
+    function isAdsDesk(t)    { return holds(t, ['admin', 'superadmin'], ['owner', 'finance_manager', 'ad_manager', 'sales_executive']); }
+    function covers(m, d) {
+      return d.kind != 'global'
+        && ((m.get('position', '') == 'state_editor' && d.stateId in m.get('stateScope', []))
+            || (m.get('position', '') == 'bureau_chief' && d.districtId in m.get('districtScope', [])));
+    }
+    function reviews(t, d) {
+      let m = member(t);
+      return m.status == 'active' && (m.role in ['admin', 'superadmin']
+        || m.get('position', '') in ['editor_in_chief', 'national_editor'] || covers(m, d));
+    }
+    function sees(t, d) {
+      let m = member(t);
+      return m.status == 'active' && (m.role in ['admin', 'superadmin']
+        || m.get('position', '') in ['editor_in_chief', 'national_editor', 'compliance_officer']
+        || (d.kind == 'global' && m.get('position', '') == 'ai_manager') || covers(m, d));
+    }
+    // Every state change must create its own audit entry in the same commit.
+    function logged(auditId, targetId) {
+      let entry = getAfter(/databases/$(database)/documents/auditLog/$(auditId)).data;
+      return entry.actor == uid() && entry.target == targetId
+        && !exists(/databases/$(database)/documents/auditLog/$(auditId));
+    }
+
     match /tenants/{tenantId} {
       allow read: if resource.data.status == 'active';
       allow update: if atLeast(tenantId, 'admin')
@@ -41,8 +79,9 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if auth_() != null;
-      allow update: if uid() == userId
+      // Profiles hold email addresses: the owner and tenant admins only.
+      allow read: if auth_() != null && (uid() == userId || atLeast(resource.data.defaultTenantId, 'admin'));
+      allow update: if auth_() != null && uid() == userId
                     && request.resource.data.diff(resource.data).affectedKeys()
                          .hasOnly(['displayName','photoURL','homeDistrictId','languages',
                                    'lastActiveAt','defaultTenantId']);
@@ -57,14 +96,23 @@ service cloud.firestore {
     match /usernames/{handle} { allow read: if true; allow write: if false; }
 
     match /memberships/{membershipId} {
+      function grantable(d) {
+        return atLeast(d.tenantId, 'superadmin')
+          ? d.role in ['viewer', 'reporter', 'moderator', 'admin']
+          : d.role in ['viewer', 'reporter', 'moderator']
+            && !(d.get('position', '') in ['owner', 'publisher_admin', 'editor_in_chief', 'finance_manager']);
+      }
       allow read: if auth_() != null && (resource.data.uid == uid()
                                         || atLeast(resource.data.tenantId, 'moderator'));
       allow create: if auth_() != null && atLeast(request.resource.data.tenantId, "admin")
-                    && request.resource.data.role in ["viewer", "reporter", "moderator"];
+                    && grantable(request.resource.data);
+      // Nobody edits their own membership or that of someone at or above their rank.
       allow update: if auth_() != null && atLeast(resource.data.tenantId, "admin")
+                    && resource.data.uid != uid()
+                    && rank(resource.data.role) < rank(role(resource.data.tenantId))
                     && request.resource.data.tenantId == resource.data.tenantId
                     && request.resource.data.uid == resource.data.uid
-                    && request.resource.data.role in ["viewer", "reporter", "moderator"];
+                    && grantable(request.resource.data);
       allow delete: if auth_() != null && atLeast(resource.data.tenantId, "superadmin");
     }
 
@@ -101,8 +149,10 @@ service cloud.firestore {
     match /videos/{videoId}/likeShards/{shardId}    { allow read: if false; allow write: if false; }
     match /videos/{videoId}/commentShards/{shardId} { allow read: if false; allow write: if false; }
 
-    match /users/{userId}/{sub=**} {
-      allow read, write: if uid() == userId;
+    // The explicit {sub} matters: a bare {doc=**} also matches users/{userId}
+    // itself, which would let anyone rewrite their own role.
+    match /users/{userId}/{sub}/{doc=**} {
+      allow read, write: if auth_() != null && uid() == userId;
     }
 
     match /moderationQueue/{videoId} {
@@ -168,11 +218,190 @@ service cloud.firestore {
     match /ads/{adId} {
       allow read: if resource.data.review == 'approved'
                   || (auth_() != null && (resource.data.advertiserId == uid() || atLeast(resource.data.tenantId, 'moderator')));
-      allow write: if false;
+      // The ads desk turns an approved booking into an ad with the same id.
+      allow create: if auth_() != null && isAdsDesk(request.resource.data.tenantId)
+                    && request.resource.data.approvedBy == uid()
+                    && request.resource.data.url.matches('https://.*')
+                    && getAfter(/databases/$(database)/documents/adBookings/$(adId)).data.tenantId == request.resource.data.tenantId
+                    && getAfter(/databases/$(database)/documents/adBookings/$(adId)).data.status == 'approved';
+      allow update: if auth_() != null && isAdsDesk(resource.data.tenantId)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
     }
     // Ad event shards are server-only.
     match /ads/{adId}/impShards/{shardId}   { allow read, write: if false; }
     match /ads/{adId}/clickShards/{shardId} { allow read, write: if false; }
+
+    // ---- Newsroom ----
+    match /articles/{articleId} {
+      function text(d) { return d.title.size() >= 5 && d.title.size() <= 200 && d.summary.size() <= 600 && d.body.size() <= 40000; }
+      function sensitive(d) {
+        return (d.title + ' ' + d.summary).lower().matches('(?s).*(\\b(kill|killed|killing|dead|death|dies|murder|rape|raped|molest|suicide|terror|terrorist|blast|bomb|riot|communal|lynch|lynched|caste|blasphemy|minor|minors|election|elections|poll|polls|court|verdict|arrested|accused|leaked|coup|war)\\b|हत्या|मौत|बलात्कार|दुष्कर्म|आत्महत्या|दंगा|सांप्रदायिक|चुनाव|गिरफ्तार|धमाका|नाबालिग|খুন|মৃত্যু|ধর্ষণ|আত্মহত্যা|দাঙ্গা|সাম্প্রদায়িক|নির্বাচন|ভোট|গ্রেফতার|বিস্ফোরণ|নাবালিকা).*');
+      }
+      function publishable(d) {
+        return d.summary.size() >= 40
+          && d.publishAt is timestamp
+          // Sensitive subjects always need a second person.
+          && (!sensitive(d) || (d.authorId != uid() && isCompliance(d.tenantId)))
+          && (d.kind != 'global' || (d.language == 'en' && d.sources.size() > 0
+              && get(/databases/$(database)/documents/siteSettings/$(d.tenantId)).data.globalEnabled == true));
+      }
+      function touched(keys) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
+      }
+      function sameIdentity() {
+        return !touched(['tenantId', 'authorId', 'kind', 'createdAt']);
+      }
+      function stamped() {
+        return request.resource.data.updatedBy == uid()
+          && request.resource.data.revision == resource.data.revision + 1
+          && logged(request.resource.data.auditId, articleId);
+      }
+
+      allow read: if (resource.data.status == 'published' && resource.data.publishAt <= request.time)
+                  || (auth_() != null && (resource.data.authorId == uid() || sees(resource.data.tenantId, resource.data)));
+      allow create: if auth_() != null
+                    && request.resource.data.authorId == uid()
+                    && request.resource.data.status in ['draft', 'review']
+                    && request.resource.data.revision == 1
+                    && request.resource.data.corrections.size() == 0
+                    && text(request.resource.data)
+                    && logged(request.resource.data.auditId, articleId)
+                    && (request.resource.data.kind == 'global'
+                        ? isGlobalDesk(request.resource.data.tenantId)
+                        : request.resource.data.kind in ['local', 'national']
+                          && (atLeast(request.resource.data.tenantId, 'reporter') || reviews(request.resource.data.tenantId, request.resource.data)));
+      allow update: if auth_() != null && sameIdentity() && text(request.resource.data) && stamped() && (
+                      // Author (or the global desk) works on it until it is approved.
+                      ((resource.data.authorId == uid() || (resource.data.kind == 'global' && isGlobalDesk(resource.data.tenantId)))
+                        && resource.data.status in ['draft', 'review', 'changes']
+                        && request.resource.data.status in ['draft', 'review']
+                        && !touched(['breaking', 'featured', 'corrections', 'publishAt']))
+                      // The desk responsible for the place decides, for both the old and new place.
+                      || (reviews(resource.data.tenantId, resource.data)
+                        && reviews(resource.data.tenantId, request.resource.data)
+                        && request.resource.data.status in ['draft', 'review', 'changes', 'rejected', 'published', 'withdrawn']
+                        && (request.resource.data.status != 'published' || publishable(request.resource.data))
+                        // A live story is changed only with a public correction note.
+                        && (resource.data.status != 'published' || request.resource.data.status != 'published'
+                            || !touched(['title', 'summary', 'body'])
+                            || request.resource.data.corrections.size() == resource.data.corrections.size() + 1))
+                    );
+      allow delete: if false;
+
+      match /revisions/{rev} {
+        allow read: if auth_() != null && isCompliance(get(/databases/$(database)/documents/articles/$(articleId)).data.tenantId);
+        allow create: if auth_() != null && request.resource.data.by == uid()
+                      && getAfter(/databases/$(database)/documents/articles/$(articleId)).data.updatedBy == uid()
+                      && string(getAfter(/databases/$(database)/documents/articles/$(articleId)).data.revision) == rev;
+        allow update, delete: if false;
+      }
+    }
+
+    match /auditLog/{entryId} {
+      allow create: if auth_() != null && request.resource.data.actor == uid()
+                    && request.resource.data.at == request.time
+                    && hasMembership(request.resource.data.tenantId) && active(request.resource.data.tenantId);
+      allow read: if auth_() != null && isCompliance(resource.data.tenantId);
+      allow update, delete: if false;
+    }
+
+    // Public switches and publisher details.
+    match /siteSettings/{tenantId} {
+      allow read: if true;
+      allow create, update: if auth_() != null && atLeast(tenantId, 'admin');
+      allow delete: if false;
+    }
+
+    // Grievances, corrections, error reports. Open to guests, so tightly shaped.
+    match /complaints/{complaintId} {
+      allow create: if request.resource.data.keys().hasOnly(['tenantId', 'kind', 'message', 'name', 'contact', 'articleId', 'uid', 'status', 'createdAt'])
+                    && request.resource.data.kind in ['grievance', 'correction', 'report', 'feedback']
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() >= 10 && request.resource.data.message.size() <= 2000
+                    && request.resource.data.name.size() <= 80 && request.resource.data.contact.size() <= 120
+                    && request.resource.data.articleId.size() <= 80
+                    && request.resource.data.status == 'open'
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.uid == (auth_() == null ? null : uid());
+      allow read: if auth_() != null && (resource.data.uid == uid() || isCompliance(resource.data.tenantId));
+      allow update: if auth_() != null && isCompliance(resource.data.tenantId)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolution', 'handledBy', 'handledAt'])
+                    && request.resource.data.handledBy == uid();
+      allow delete: if false;
+    }
+
+    match /partners/{partnerId} {
+      allow read: if auth_() != null && (atLeast(resource.data.tenantId, 'admin') || isFinance(resource.data.tenantId));
+      allow create: if auth_() != null && atLeast(request.resource.data.tenantId, 'admin')
+                    && request.resource.data.sharePercent >= 0 && request.resource.data.sharePercent <= 100;
+      allow update: if auth_() != null && atLeast(resource.data.tenantId, 'admin')
+                    && request.resource.data.tenantId == resource.data.tenantId
+                    && request.resource.data.sharePercent >= 0 && request.resource.data.sharePercent <= 100;
+      allow delete: if false;
+    }
+
+    // Booking requests from advertisers, handled by the ads desk.
+    match /adBookings/{bookingId} {
+      allow create: if auth_() != null && request.resource.data.uid == uid()
+                    && request.resource.data.status == 'requested'
+                    && request.resource.data.dailyBudget is int && request.resource.data.dailyBudget >= 100
+                    && request.resource.data.name.size() <= 80;
+      allow read: if auth_() != null && (resource.data.uid == uid() || isAdsDesk(resource.data.tenantId));
+      allow update: if auth_() != null
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'handledBy', 'updatedAt'])
+                    && (isAdsDesk(resource.data.tenantId)
+                        || (resource.data.uid == uid() && request.resource.data.status == 'cancelled'));
+      allow delete: if false;
+    }
+
+    // ---- Finance ---- amounts are whole paise; totals are checked here.
+    match /invoices/{invoiceId} {
+      function totals(d) {
+        return d.amount is int && d.amount > 0 && d.gstRate in [0, 5, 12, 18, 28]
+          && d.tax == math.round(d.amount * d.gstRate / 100.0) && d.total == d.amount + d.tax;
+      }
+      allow read: if auth_() != null && isFinance(resource.data.tenantId);
+      allow create: if auth_() != null && isFinance(request.resource.data.tenantId)
+                    && request.resource.data.createdBy == uid() && request.resource.data.status == 'draft'
+                    && totals(request.resource.data) && logged(request.resource.data.auditId, invoiceId);
+      allow update: if auth_() != null && isFinance(resource.data.tenantId)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'updatedAt', 'auditId'])
+                    && logged(request.resource.data.auditId, invoiceId)
+                    && ((resource.data.status == 'draft' && request.resource.data.status == 'issued'
+                         && resource.data.createdBy != uid() && request.resource.data.approvedBy == uid())
+                        || (resource.data.status in ['draft', 'issued'] && request.resource.data.status == 'void')
+                        || (resource.data.status == 'issued' && request.resource.data.status == 'paid'));
+      allow delete: if false;
+    }
+    match /payments/{paymentId} {
+      allow read: if auth_() != null && isFinance(resource.data.tenantId);
+      allow create: if auth_() != null && isFinance(request.resource.data.tenantId)
+                    && request.resource.data.recordedBy == uid()
+                    && request.resource.data.amount is int && request.resource.data.amount > 0
+                    && get(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.tenantId == request.resource.data.tenantId
+                    && get(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.status == 'issued'
+                    && logged(request.resource.data.auditId, paymentId);
+      allow update, delete: if false;
+    }
+    match /payouts/{payoutId} {
+      allow read: if auth_() != null && isFinance(resource.data.tenantId);
+      allow create: if auth_() != null && isFinance(request.resource.data.tenantId)
+                    && request.resource.data.createdBy == uid() && request.resource.data.status == 'pending'
+                    && request.resource.data.amount is int && request.resource.data.amount > 0
+                    && logged(request.resource.data.auditId, payoutId);
+      // Whoever raised a payout can never approve it.
+      allow update: if auth_() != null
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'updatedAt', 'auditId'])
+                    && logged(request.resource.data.auditId, payoutId)
+                    && ((resource.data.status == 'pending' && request.resource.data.status in ['approved', 'rejected']
+                         && isApprover(resource.data.tenantId) && resource.data.createdBy != uid()
+                         && request.resource.data.approvedBy == uid())
+                        || (resource.data.status == 'approved' && request.resource.data.status == 'paid'
+                            && isFinance(resource.data.tenantId)
+                            && request.resource.data.get('approvedBy', '') == resource.data.approvedBy));
+      allow delete: if false;
+    }
 
     // Rate-limit ledger is server-only.
     match /rateLimits/{docId} { allow read, write: if false; }
