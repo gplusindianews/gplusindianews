@@ -28,6 +28,27 @@ describe("simhash duplicate detection", () => {
     expect(hamming(a, b)).toBeLessThanOrEqual(3);
   });
 
+  it("headlines that differ in place or outcome are not duplicates", () => {
+    const base = simhashHex("Road caves in near Durgapur Steel Plant");
+    expect(hamming(base, simhashHex("Road caves in near Asansol Steel Plant"))).toBeGreaterThan(3);
+    expect(hamming(simhashHex("Bridge is safe"), simhashHex("Bridge is not safe"))).toBeGreaterThan(3);
+  });
+
+  it("Hindi and Bengali words that differ only by vowel signs are not duplicates", () => {
+    expect(hamming(simhashHex("दिल्ली की रैली"), simhashHex("दिल्ली के राल"))).toBeGreaterThan(3);
+    expect(hamming(simhashHex("কলকাতায় মেলা"), simhashHex("কলকাতায় মালা"))).toBeGreaterThan(3);
+  });
+
+  it("Hindi and Bengali headlines differing only by filler or joiners are duplicates", () => {
+    expect(hamming(simhashHex("दुर्गापुर में सड़क धंसी"), simhashHex("दुर्गापुर की सड़क धंसी है"))).toBeLessThanOrEqual(3);
+    expect(hamming(simhashHex("কলকাতায় বড় মেলা"), simhashHex("কলকাতায় একটি বড় মেলা"))).toBeLessThanOrEqual(3);
+    expect(simhashHex("क्\u200Dया")).toBe(simhashHex("क्या"));
+  });
+
+  it("a headline made only of filler words still hashes its words", () => {
+    expect(simhashHex("the and of")).not.toBe(simhashHex(""));
+  });
+
   it("unrelated headlines are far apart", () => {
     const a = simhashHex("Traders protest at Benachity market");
     const b = simhashHex("Metro services extended on the Green Line");
@@ -54,5 +75,8 @@ describe("validation helpers", () => {
   it("matches names loosely", () => {
     expect(namesRoughlyMatch("Balram Kumar Singh", "Balram Singh")).toBe(true);
     expect(namesRoughlyMatch("Someone Else", "Balram Singh")).toBe(false);
+    expect(namesRoughlyMatch("राम कुमार", "राम कुमार")).toBe(true);
+    // Same consonants, different names: vowel signs must count.
+    expect(namesRoughlyMatch("रीना", "रानी")).toBe(false);
   });
 });

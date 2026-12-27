@@ -12,7 +12,7 @@ const DistrictInput = z.object({
   slug: z.string().regex(SLUG, "District slug must be lowercase alphanumeric/hyphen."),
   name: z.string().trim().min(1).max(80),
   stateId: z.string().min(1).max(40),
-  nameLocal: z.record(z.string()).default({}),
+  nameLocal: z.record(z.string(), z.string()).default({}),
 });
 
 const Input = z.object({
