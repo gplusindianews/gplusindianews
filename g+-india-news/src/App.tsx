@@ -11,6 +11,7 @@ import { setPrefs, usePrefs } from "./prefs";
 
 // Staff and advertiser screens load only when opened; readers never pay for them.
 const Newsroom = lazy(() => import("./Newsroom"));
+const Connect = lazy(() => import("./Connect"));
 const Advertiser = lazy(() => import("./Advertiser"));
 
 // ==========================================
@@ -1638,7 +1639,7 @@ export function ScreenD({
 // resolve through the SPA rewrite in vercel.json. Six fixed screens don't
 // need react-router — pushState/popstate cover it.
 
-type Screen = "HOME" | "A" | "B" | "C" | "D" | "E" | "F";
+type Screen = "HOME" | "A" | "B" | "C" | "D" | "E" | "F" | "G";
 
 const SCREEN_PATHS: Record<Screen, string> = {
   HOME: "/",
@@ -1648,6 +1649,7 @@ const SCREEN_PATHS: Record<Screen, string> = {
   D: "/admin",
   E: "/advertise",
   F: "/newsroom",
+  G: "/connect",
 };
 
 // Screens that only make sense signed in. A signed-out deep link goes to
@@ -1901,11 +1903,12 @@ export default function App() {
         )}
 
         {/* Console Screens C, D & E — responsive multi-column that stacks on mobile */}
-        {(screen === "C" || screen === "D" || screen === "E" || screen === "F") && (
+        {(screen === "C" || screen === "D" || screen === "E" || screen === "F" || screen === "G") && (
           <div style={{ width: "100%", height: "100%" }}>
             <Suspense fallback={<p role="status" style={{ padding: "64px 16px" }}>Loading…</p>}>
             {screen === "C" && <ScreenC />}
             {screen === "D" && <ScreenD activeTenant={tenant} onSelectTenant={setTenant} adPlacements={adPlacements} onChangeAdPlacements={setAdPlacements} onOpenNewsroom={() => go("F")} />}
+            {screen === "G" && <Connect />}
             {screen === "F" && <Newsroom onSignIn={() => navigate("A")} />}
             {screen === "E" && <Advertiser onSignIn={() => { afterSignIn.current = "E"; navigate("A"); }} />}
             </Suspense>

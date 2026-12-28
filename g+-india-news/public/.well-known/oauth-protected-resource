@@ -1,0 +1,1 @@
+{"resource":"https://gplusindianews.vercel.app/api/mcp","authorization_servers":["https://gplusindianews.vercel.app"],"scopes_supported":["newsroom"],"bearer_methods_supported":["header"],"resource_name":"G+ India News newsroom"}
