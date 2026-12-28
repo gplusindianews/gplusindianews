@@ -1,5 +1,5 @@
 import { initializeApp, FirebaseApp } from "firebase/app";
-import { connectAuthEmulator, getAuth, Auth } from "firebase/auth";
+import { connectAuthEmulator, getAuth, Auth, GoogleAuthProvider, inMemoryPersistence, initializeAuth, browserPopupRedirectResolver, signInWithPopup } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore, Firestore } from "firebase/firestore";
 import { connectFirestoreEmulator as connectLiteEmulator, getFirestore as getLiteFirestore, Firestore as LiteFirestore } from "firebase/firestore/lite";
 import { getFunctions, Functions } from "firebase/functions";
@@ -59,6 +59,21 @@ if (firebaseEnabled) {
       console.warn("App Check init failed", e);
     }
   }
+}
+
+/**
+ * Google sign-in for the AI account on /connect. A second, memory-only app, so
+ * the person's own sign-in on this site stays as it is.
+ */
+let connectorAuth: Auth | null = null;
+export async function signInForConnector(): Promise<string> {
+  if (!connectorAuth) {
+    connectorAuth = initializeAuth(initializeApp(config as Record<string, string>, "connector"), { persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver });
+    if (env.VITE_FIREBASE_EMULATOR === "true") connectAuthEmulator(connectorAuth, "http://127.0.0.1:9099", { disableWarnings: true });
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  return (await signInWithPopup(connectorAuth, provider)).user.refreshToken;
 }
 
 export const auth = authInstance;

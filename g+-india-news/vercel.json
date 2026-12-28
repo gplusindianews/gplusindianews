@@ -2,5 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "outputDirectory": "dist",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "functions": { "api/mcp.js": { "includeFiles": "src/india.json" } },
+  "headers": [
+    { "source": "/.well-known/(.*)", "headers": [{ "key": "Content-Type", "value": "application/json" }] },
+    { "source": "/connect", "headers": [{ "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }, { "key": "Referrer-Policy", "value": "no-referrer" }] }
+  ],
+  "rewrites": [{ "source": "/((?!api/|\\.well-known/).*)", "destination": "/index.html" }]
 }

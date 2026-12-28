@@ -15,7 +15,7 @@
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
     "seed": "node scripts/seed.mjs",
-    "test": "firebase emulators:exec --only firestore \"vitest run\""
+    "test": "firebase emulators:exec --only firestore,auth \"vitest run\""
   },
   "dependencies": {
     "cloudinary": "^2.5.1",
