@@ -87,7 +87,11 @@ describe("connecting", () => {
     expect(await reg(CALLBACK)).toBe(201);
     expect(await reg("https://chatgpt.com/connector/oauth/abc_1-2")).toBe(201);
     for (const uri of ["https://evil.example/cb", "https://claude.ai.evil.example/api/mcp/auth_callback", `${CALLBACK}?x=1`, "http://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector/oauth/../../x"]) expect(await reg(uri)).toBe(400);
-    expect(await reg(CALLBACK, "https://evil.example/cb")).toBe(400);
+    const mixed = (await post("/api/oauth/register", { redirect_uris: [CALLBACK, "https://evil.example/cb"] })).body;
+    expect(mixed.redirect_uris).toEqual([CALLBACK]);
+    const { params } = await begin();
+    const r = await post("/api/oauth/grant", { params: { ...params, client_id: mixed.client_id, redirect_uri: "https://evil.example/cb" }, refreshToken: people.ai.refreshToken, allow: true });
+    expect([r.status, r.body.error]).toEqual([400, "invalid_request"]);
   });
   it("accepts only the AI position", async () => {
     const { params } = await begin();
