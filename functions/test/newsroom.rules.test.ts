@@ -308,4 +308,12 @@ describe("finance", () => {
       await assertSucceeds(appoint("boss", "admin"));
     });
   });
+
+  it("works for a superadmin entry typed by hand with only the four required fields", async () => {
+    await seed(`memberships/first_${T}`, { uid: "first", tenantId: T, role: "superadmin", status: "active" });
+    const story = article({ status: "review", authorId: "first", updatedBy: "first", revision: 1 });
+    await assertSucceeds(commit("first", "articles/hand", story, "set"));
+    await assertSucceeds(commit("first", "articles/hand", { status: "published", publishAt: past(), updatedBy: "first", revision: 2 }));
+    await assertSucceeds(getDocs(query(collection(as("first"), "articles"), where("tenantId", "==", T))));
+  });
 });

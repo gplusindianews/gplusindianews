@@ -11,6 +11,7 @@ const soft: React.CSSProperties = { fontSize: 13, color: "var(--chrome-soft)" };
 const grid: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 };
 const row: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
 const col: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
+const alertBox: React.CSSProperties = { padding: "10px 14px", borderRadius: 8, border: "1px solid #FF9A9E", color: "#FF9A9E" };
 const rupees = (paise: number) => "₹" + (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const time = (v: unknown) => { const n = news.ms(v); return n ? new Date(n).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : ""; };
 
@@ -47,14 +48,15 @@ function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story |
   const isGlobal = form.kind === "global";
   const mayReview = isGlobal ? desk.publishGlobal : desk.review;
   const live = story?.status === "published";
-  const sourceUrls = sources.split("\n").map((s) => s.trim()).filter(Boolean);
+  // "pib.gov.in/x" is a link too; people rarely type the https part.
+  const sourceUrls = sources.split("\n").map((s) => s.trim()).filter(Boolean).map((s) => (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(s) ? `https://${s}` : s));
   const data: StoryInput = { ...form, title: form.title.trim(), summary: form.summary.trim(), body: form.body.trim(), sources: sourceUrls.map((url) => ({ name: hostOf(url), url })), ...(isGlobal ? { language: "en" as const, stateId: "", districtId: "" } : {}) };
   const sensitive = isSensitive(data.title, data.summary);
   const textChanged = Boolean(live && story && (data.title !== story.title || data.summary !== story.summary || data.body !== story.body));
 
   const problem =
     data.title.length < 5 ? "The headline needs at least 5 characters."
-    : sourceUrls.some((u) => !hostOf(u)) ? "Each source must be a full web link."
+    : sourceUrls.some((u) => !hostOf(u)) ? "Source links: each line must be a web link such as https://pib.gov.in. Leave the box empty if you have none."
     : sourceUrls.some((u) => riskClass(data.title, "", u) === "blocked") ? "Link the original publisher, not an aggregator such as Google News."
     : data.imageUrl && !/^https:\/\//.test(data.imageUrl) ? "The image link must start with https://" : "";
   const publishProblem = problem
@@ -65,7 +67,12 @@ function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story |
     || (sensitive && !desk.compliance ? "Sensitive subject: only the Editor-in-Chief or an admin can publish it." : "")
     || (textChanged && correction.trim().length < 5 ? "Readers must see a correction note when a live story changes." : "");
 
+  // The buttons stay clickable so that a click always says what is missing.
+  const [stopped, setStopped] = useState(false);
   const send = async (status: StoryStatus, done: string) => {
+    const missing = status === "published" ? publishProblem : problem;
+    setStopped(Boolean(missing));
+    if (missing) return;
     const at = publishAt ? new Date(publishAt).getTime() : undefined;
     const ok = await run(async () => {
       if (!story) return news.createStory(data, status as "draft" | "review", newId);
@@ -113,17 +120,17 @@ function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story |
           <Field label="Publish later (optional)"><input style={input} type="datetime-local" min={localTime(Date.now())} value={publishAt} onChange={(e) => setPublishAt(e.target.value)} /></Field>
           <Field label="Note to the author"><input style={input} maxLength={400} value={deskNote} onChange={(e) => setDeskNote(e.target.value)} /></Field>
         </div>}
-        {problem && <p style={soft}>{problem}</p>}
+        {problem && <p role={stopped ? "alert" : undefined} style={stopped ? alertBox : soft}>{problem}</p>}
         <div style={row}>
-          {ownOpen && <Btn disabled={busy || Boolean(problem)} onClick={() => void send("draft", "Draft saved.")}>Save draft</Btn>}
-          {ownOpen && <Btn main={!mayReview || !story} disabled={busy || Boolean(problem)} onClick={() => void send("review", "Sent for review.")}>Send for review</Btn>}
+          {ownOpen && <Btn disabled={busy} onClick={() => void send("draft", "Draft saved.")}>Save draft</Btn>}
+          {ownOpen && <Btn main={!mayReview || !story} disabled={busy} onClick={() => void send("review", mayReview && !sensitive ? "Sent for review. To put it live, open it below and press Publish." : "Sent for review.")}>{busy ? "Saving…" : "Send for review"}</Btn>}
           {mayReview && story && <>
-            <Btn main disabled={busy || Boolean(publishProblem)} onClick={() => void send("published", publishAt ? "Scheduled." : live ? "Updated." : "Published.")}>{live ? "Update live story" : publishAt ? "Schedule" : "Publish"}</Btn>
+            <Btn main disabled={busy} onClick={() => void send("published", publishAt ? "Scheduled." : live ? "Updated." : "Published.")}>{live ? "Update live story" : publishAt ? "Schedule" : "Publish"}</Btn>
             {story.status === "review" && <Btn disabled={busy || !deskNote.trim()} title="Write a note first" onClick={() => void send("changes", "Returned to the author.")}>Ask for changes</Btn>}
             {story.status === "review" && <Btn danger disabled={busy} onClick={() => void send("rejected", "Rejected.")}>Reject</Btn>}
           </>}
         </div>
-        {mayReview && story && !problem && publishProblem && <p style={soft}>{publishProblem}</p>}
+        {mayReview && story && !problem && publishProblem && <p role={stopped ? "alert" : undefined} style={stopped ? alertBox : soft}>{publishProblem}</p>}
       </div>
     </Card>
   );
@@ -520,8 +527,17 @@ export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
   }, [access, desk]);
   useEffect(reload, [reload]);
 
+  // Good news leaves by itself; errors stay until read.
+  useEffect(() => {
+    if (!note || note.bad) return;
+    const t = window.setTimeout(() => setNote(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [note]);
+
   const run: Ctx["run"] = async (work, done) => {
     setBusy(true);
+    // Firestore waits for a connection without failing, so say so.
+    const slow = window.setTimeout(() => setNote({ bad: true, text: "Still saving. Check your internet connection and turn off any ad blocker for this site." }), 12_000);
     try {
       await work();
       setNote(done ? { text: done } : null);
@@ -532,6 +548,7 @@ export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
       setNote({ bad: true, text: denied ? "Not allowed. Either your position does not cover this, or someone changed it first: reload and try again." : e instanceof Error ? e.message : "That did not work." });
       return false;
     } finally {
+      window.clearTimeout(slow);
       setBusy(false);
     }
   };
@@ -560,7 +577,8 @@ export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
       <div style={{ maxWidth: 1060, margin: "0 auto", ...col }}>
         <div><h1 style={{ fontSize: 26, fontWeight: 800 }}>Newsroom</h1><p style={soft}>{POSITIONS.find((p) => p.id === access.position)?.label ?? access.role}{[...access.stateScope.map(stateName), ...(access.position === "state_editor" ? [] : access.districtScope.map(districtName))].map((x) => ` · ${x}`).join("")}</p></div>
         <nav aria-label="Newsroom" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6 }}>{open.map(([name]) => <Btn key={name} main={nav === name} aria-current={nav === name ? "page" : undefined} style={{ flex: "none" }} onClick={() => { setNav(name); setNote(null); }}>{name}</Btn>)}</nav>
-        {note && <p role={note.bad ? "alert" : "status"} style={{ padding: "10px 14px", borderRadius: 8, border: `1px solid ${note.bad ? "#FF9A9E" : "#4ADE80"}` }}>{note.text}</p>}
+        {/* Fixed: the button that caused it may be far down the page. */}
+        {note && <div role={note.bad ? "alert" : "status"} style={{ position: "fixed", zIndex: 50, left: "50%", bottom: 20, transform: "translateX(-50%)", width: "min(560px, calc(100% - 32px))", display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderRadius: 10, background: "var(--panel-2)", boxShadow: "0 8px 30px rgba(0,0,0,.6)", border: `1px solid ${note.bad ? "#FF9A9E" : "#4ADE80"}` }}><span>{note.text}</span><Btn onClick={() => setNote(null)}>OK</Btn></div>}
         <React.Fragment key={nav}>{(open.find(([name]) => name === nav) ?? open[0])[2]()}</React.Fragment>
       </div>
     </div>
