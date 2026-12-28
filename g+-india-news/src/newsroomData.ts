@@ -155,6 +155,25 @@ export async function loadAccess(): Promise<Access | null> {
   }
 }
 
+/** Why the signed-in account has no newsroom, in words its owner can act on. */
+export async function explainNoAccess(): Promise<{ email: string; uid: string; reason: string } | null> {
+  const user = auth?.currentUser;
+  if (!user || !db) return null;
+  const say = (reason: string) => ({ email: user.email ?? "", uid: user.uid, reason });
+  const name = `${user.uid}_${T}`;
+  try {
+    const d = (await getDoc(doc(db, "memberships", name))).data();
+    if (!d) return say("No staff entry exists for this account.");
+    if (d.status !== "active") return say(`The staff entry has status "${d.status ?? ""}". It must be exactly "active".`);
+    return say(`The staff entry has role "${d.role ?? ""}", which has no newsroom access.`);
+  } catch (e) {
+    // The rules refuse the read both when the entry is missing and when its uid differs.
+    return say((e as { code?: string }).code === "permission-denied"
+      ? "No staff entry matches this account. Either there is none, or its name or uid field differs from the account ID below."
+      : "Your access could not be checked. Check your connection and reload the page.");
+  }
+}
+
 /** One commit: the change plus its audit entry. The rules refuse one without the other. */
 async function audited(path: [string, string?], data: DocumentData, action: string, mode: "create" | "update", extra?: (id: string, batch: ReturnType<typeof writeBatch>) => void) {
   const uid = me().uid;

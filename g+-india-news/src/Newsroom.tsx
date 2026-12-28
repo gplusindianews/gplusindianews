@@ -485,6 +485,26 @@ function Settings({ ctx }: { ctx: Ctx }) {
 
 // ---- Shell ----
 
+function NoAccess({ onSignIn }: { onSignIn: () => void }) {
+  const [why, setWhy] = useState<Awaited<ReturnType<typeof news.explainNoAccess>> | undefined>(undefined);
+  useEffect(() => onAuthChange(() => { void news.explainNoAccess().then(setWhy); }), []);
+  if (why === undefined) return <p style={soft}>Checking your access…</p>;
+  return (
+    <div style={{ ...col, maxWidth: 560, alignItems: "flex-start" }}>
+      <h1 style={{ fontSize: 24 }}>Newsroom</h1>
+      {why ? <>
+        <p>This account has no newsroom position. Ask an administrator to add you, or sign in with another account.</p>
+        <div style={{ ...col, gap: 6, overflowWrap: "anywhere" }}>
+          <p>Signed in as <strong>{why.email || "an account without an email"}</strong></p>
+          <p>{why.reason}</p>
+          <p style={soft}>Account ID: <code style={{ userSelect: "all" }}>{why.uid}</code></p>
+        </div>
+      </> : <p>You are not signed in. Sign in to open the newsroom.</p>}
+      <Btn main onClick={onSignIn}>{why ? "Account" : "Sign in"}</Btn>
+    </div>
+  );
+}
+
 export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
   const [access, setAccess] = useState<Access | null | undefined>(undefined);
   const [nav, setNav] = useState("Overview");
@@ -518,7 +538,7 @@ export default function Newsroom({ onSignIn }: { onSignIn: () => void }) {
 
   const page: React.CSSProperties = { height: "100%", overflowY: "auto", background: "var(--void)", color: "var(--chrome)", padding: "62px 16px 60px" };
   if (access === undefined) return <div style={page}><p style={soft}>Checking your access…</p></div>;
-  if (!access || !desk || !Object.values(desk).some(Boolean)) return <div style={page}><h1 style={{ fontSize: 24 }}>Newsroom</h1><p style={{ margin: "12px 0" }}>This account has no newsroom position. Ask an administrator to add you, or sign in with another account.</p><Btn main onClick={onSignIn}>Account</Btn></div>;
+  if (!access || !desk || !Object.values(desk).some(Boolean)) return <div style={page}><NoAccess onSignIn={onSignIn} /></div>;
 
   const ctx: Ctx = { access, desk, run, busy };
   const items: [string, boolean, () => React.ReactNode][] = [
