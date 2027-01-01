@@ -179,7 +179,7 @@ export function firestore(idToken) {
   };
 }
 
-/** Only accounts holding the AI position, so a superadmin's blocks always apply. */
+/** An AI account, where a Super Admin's blocks apply, or a Super Admin's own account, which has none. */
 export async function aiAccess(db, uid) {
   let m = null;
   try {
@@ -187,8 +187,9 @@ export async function aiAccess(db, uid) {
   } catch (e) {
     if (e.status !== 403) throw e; // the rules refuse the read when there is no entry
   }
-  if (!m || m.status !== "active" || m.position !== "ai_owner") {
-    throw new HttpError(403, "access_denied", "This account is not an AI account. In Newsroom, Staff, a Super Admin gives a separate Google account the position \"AI assistant with owner access\". Then connect with that account.");
+  const owner = m?.role === "superadmin";
+  if (!m || m.status !== "active" || (!owner && m.position !== "ai_owner")) {
+    throw new HttpError(403, "access_denied", "This account cannot connect. Use a Super Admin account, or one that a Super Admin has given the position \"AI assistant with owner access\" in Newsroom, Staff.");
   }
-  return { blocked: m.blocked ?? [] };
+  return { owner, blocked: owner ? [] : m.blocked ?? [] };
 }

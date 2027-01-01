@@ -67,7 +67,7 @@ beforeAll(async () => {
   server = createServer((q, s) => void routes[q.url!](q, s));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  for (const name of ["ai", "gone", "boss"]) {
+  for (const name of ["ai", "gone", "boss", "chief"]) {
     const r = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=x`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `${name}-${Date.now()}@c.in`, password: "secret1", returnSecureToken: true }) });
     const d = (await r.json()) as { localId: string; refreshToken: string };
     people[name] = { uid: d.localId, refreshToken: d.refreshToken };
@@ -75,6 +75,7 @@ beforeAll(async () => {
   await member("ai", "admin", "ai_owner");
   await member("gone", "admin", "ai_owner");
   await member("boss", "superadmin", "");
+  await member("chief", "admin", "");
 });
 afterAll(async () => {
   server?.close();
@@ -93,10 +94,20 @@ describe("connecting", () => {
     const r = await post("/api/oauth/grant", { params: { ...params, client_id: mixed.client_id, redirect_uri: "https://evil.example/cb" }, refreshToken: people.ai.refreshToken, allow: true });
     expect([r.status, r.body.error]).toEqual([400, "invalid_request"]);
   });
-  it("accepts only the AI position", async () => {
+  it("refuses staff who are neither a Super Admin nor an AI account", async () => {
     const { params } = await begin();
-    const r = await post("/api/oauth/grant", { params, refreshToken: people.boss.refreshToken, allow: true });
+    const r = await post("/api/oauth/grant", { params, refreshToken: people.chief.refreshToken, allow: true });
     expect([r.status, r.body.error]).toEqual([403, "access_denied"]);
+  });
+  it("lets a Super Admin connect, within the connector's own limits", async () => {
+    const { params } = await begin();
+    expect((await post("/api/oauth/grant", { params, refreshToken: people.boss.refreshToken })).body).toMatchObject({ owner: true, blocked: [] });
+    const { access_token } = await connect("boss");
+    const made = await call(access_token, "create_story", story({ title: "Bridge gets new lights" }));
+    expect(await call(access_token, "publish_story", { story_id: made.id })).toMatchObject({ status: "published" });
+    expect(await read(`articles/${made.id}`)).toMatchObject({ aiAssisted: true, authorId: people.boss.uid });
+    const grave = await call(access_token, "create_story", story({ title: "Man arrested after market fire" }));
+    expect((await call(access_token, "publish_story", { story_id: grave.id })).error).toContain("person");
   });
   it("shows the account first and gives no code until allowed", async () => {
     const { params } = await begin();
@@ -137,7 +148,7 @@ describe("connecting", () => {
   it("stops at once when the position is taken away", async () => {
     const t = await connect("gone");
     await member("gone", "viewer", "");
-    expect((await call(t.access_token, "list_stories")).error).toContain("not an AI account");
+    expect((await call(t.access_token, "list_stories")).error).toContain("cannot connect");
     expect((await post("/api/oauth/token", new URLSearchParams({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.client_id }))).body.error).toBe("invalid_grant");
   });
 });
