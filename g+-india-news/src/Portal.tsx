@@ -103,7 +103,7 @@ function VideoGrid({ items, onOpen, ads = [], every = 0 }: { items: Article[]; o
 // shared link lands the reader on the same reel.
 function shareUrl(articleId: string): string {
   if (typeof window === "undefined") return "";
-  return `${window.location.origin}${window.location.pathname}?video=${encodeURIComponent(articleId)}`;
+  return `${window.location.origin}/?video=${encodeURIComponent(articleId)}`;
 }
 
 // Like / comment / share for one reel. Likes are one document per reader
@@ -422,7 +422,7 @@ export default function Portal({ onNavigate, adPlacements = DEFAULT_AD_PLACEMENT
   // Someone who arrived on a shared link sees that story first, not the setup sheet.
   const [link] = useState(() => (typeof window === "undefined" ? { story: null, video: null } : (() => {
     const p = new URLSearchParams(window.location.search);
-    return { story: p.get("story"), video: p.get("video") };
+    return { story: /^\/news\/([\w-]+)\/?$/.exec(window.location.pathname)?.[1] ?? p.get("story"), video: p.get("video") };
   })()));
 
   useEffect(() => {
@@ -444,6 +444,16 @@ export default function Portal({ onNavigate, adPlacements = DEFAULT_AD_PLACEMENT
     });
     return () => { cancelled = true; };
   }, [link]);
+
+  // The address bar names the open story, so it can be copied and shared.
+  const shownStory = open?.story;
+  const hadStory = useRef(false);
+  useEffect(() => {
+    if (!shownStory && !hadStory.current) return; // a shared link is still loading
+    hadStory.current = Boolean(shownStory);
+    window.history.replaceState(null, "", shownStory ? `/news/${encodeURIComponent(shownStory.id)}` : "/");
+    document.title = shownStory ? `${shownStory.title} | G+ India News` : "G+ India News";
+  }, [shownStory]);
 
   const go = (next: Tab) => {
     setTab(next);

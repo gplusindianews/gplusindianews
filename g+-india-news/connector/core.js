@@ -139,10 +139,10 @@ const plain = (f = {}) => Object.fromEntries(Object.entries(f).map(([k, v]) => [
 const row = (d) => ({ id: d.name.split("/").pop(), ...plain(d.fields) });
 export const newId = () => randomBytes(15).toString("base64url").replace(/[-_]/g, "x");
 
-/** Firestore as one signed-in person. */
+/** Firestore as one signed-in person, or signed out with null. */
 export function firestore(idToken) {
   const call = async (path, body) => {
-    const r = await fetch(DB + path, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const r = await fetch(DB + path, { method: body ? "POST" : "GET", headers: { ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}), "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (r.ok) return r.json();
     const detail = await r.text();
     if (r.status === 404) return null;

@@ -119,7 +119,7 @@ async function saveStory(ctx, key, before, change, action) {
   ]);
 }
 const brief = (s) => ({ id: s.id, status: s.status, title: s.title, kind: s.kind, language: s.language, category: s.category, state: s.stateId, district: s.districtId, author: s.authorName, updated: s.updatedAt, publish_at: s.publishAt, sensitive: isSensitive(s.title, s.summary) });
-const link = (s) => `${ORIGIN}/?story=${s.id}`;
+const link = (s) => `${ORIGIN}/news/${s.id}`;
 const full = (s) => ({ ...brief(s), summary: s.summary, body: s.body, country: s.country, region: s.continent, image_url: s.imageUrl, sources: s.sources, ai_assisted: s.aiAssisted, corrections: s.corrections, editor_note: s.deskNote, ...(s.status === "published" ? { url: link(s) } : {}) });
 const personOnly = (s) => {
   if (isSensitive(s.title, s.summary)) throw bad("Sensitive subject. A person has to publish this in the newsroom, under Stories, To review.");
