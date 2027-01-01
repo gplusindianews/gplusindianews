@@ -40,6 +40,10 @@
       "destination": "/api/news?id=:id"
     },
     {
+      "source": "/photo/:id",
+      "destination": "/api/photo?id=:id"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },

@@ -1,5 +1,5 @@
 // G Plus India News — service worker (offline shell).
-const CACHE = "gplus-v1";
+const CACHE = "gplus-v2";
 const ASSETS = ["/", "/index.html", "/favicon.svg", "/logo.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -40,7 +40,7 @@ self.addEventListener("fetch", (event) => {
           fetch(req)
             .then((res) => {
               const copy = res.clone();
-              caches.open(CACHE).then((cache) => cache.put(req, copy));
+              if (res.ok) caches.open(CACHE).then((cache) => cache.put(req, copy));
               return res;
             })
             .catch(() => cached),

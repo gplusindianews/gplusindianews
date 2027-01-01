@@ -5,6 +5,7 @@ import { hostOf, isSensitive, riskClass } from "./policy";
 import { STATES, districtName, districtsOf, stateName } from "./places";
 import { Access, DESKS, Desk, DeskId, POSITIONS, Position, deskFor } from "./roles";
 import * as news from "./newsroomData";
+import { uploadPhoto } from "./photo";
 import type { Lead, Row, SiteSettings, Story, StoryInput, StoryStatus } from "./newsroomData";
 
 const soft: React.CSSProperties = { fontSize: 13, color: "var(--chrome-soft)" };
@@ -45,6 +46,18 @@ function publishBlock(s: StoryInput, authorId: string, { access, desk }: Ctx): s
     : s.kind !== "global" && !s.body ? "To publish, write the story text."
     : sensitive && authorId === access.uid ? "Sensitive subject: someone other than the author must publish it."
     : sensitive && !desk.compliance ? "Sensitive subject: only the Editor-in-Chief or an admin can publish it." : "";
+}
+
+/** Upload a photo, or paste a link to one. */
+function PhotoField({ url, onChange, ctx: { run, busy } }: { url: string; onChange: (url: string) => void; ctx: Ctx }) {
+  const pick = (file?: File) => file && void run(async () => onChange(await uploadPhoto(file)), "Photo added. Save the story to keep it.");
+  return (
+    <div style={{ ...col, gap: 8 }}>
+      <Field label="Photo (only photos you may use)"><input style={input} type="file" accept="image/*" disabled={Boolean(busy)} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} /></Field>
+      <Field label="or a photo link"><input style={input} type="url" value={url} onChange={(e) => onChange(e.target.value.trim())} /></Field>
+      {/^https:\/\//.test(url) && <div style={row}><img src={url} alt="Story photo" style={{ height: 90, borderRadius: 8 }} /><Btn onClick={() => onChange("")}>Remove photo</Btn></div>}
+    </div>
+  );
 }
 
 function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story | null; start: StoryInput; newId?: string; onDone: (saved: boolean) => void }) {
@@ -112,7 +125,7 @@ function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story |
             <Field label="District"><select style={input} disabled={!form.stateId} value={form.districtId} onChange={(e) => set({ districtId: e.target.value })}><option value="">Whole state</option>{districtsOf(form.stateId).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
           </>}
           <Field label="Fact-check verdict"><select style={input} value={form.verdict} onChange={(e) => set({ verdict: e.target.value })}>{news.VERDICTS.map((v) => <option key={v} value={v}>{v || "Not a fact check"}</option>)}</select></Field>
-          <Field label="Image link (only images you may use)"><input style={input} type="url" value={form.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} /></Field>
+          <PhotoField url={form.imageUrl} onChange={(imageUrl) => set({ imageUrl })} ctx={ctx} />
           {!isGlobal && <Field label="Language group (same code on each translation)"><input style={input} maxLength={60} value={form.group} onChange={(e) => set({ group: e.target.value.trim() })} /></Field>}
         </div>
         <Field label="Source links, one per line"><textarea style={input} rows={3} value={sources} onChange={(e) => setSources(e.target.value)} /></Field>

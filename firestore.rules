@@ -310,6 +310,21 @@ service cloud.firestore {
       }
     }
 
+    // Story photos, small JPEGs served by the site. They never change.
+    match /photos/{photoId} {
+      allow get: if true;
+      allow list: if auth_() != null && isCompliance(resource.data.tenantId);
+      allow create: if auth_() != null
+                    && request.resource.data.keys().hasOnly(['tenantId', 'by', 'createdAt', 'data'])
+                    && request.resource.data.by == uid()
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.data is bytes && request.resource.data.data.size() <= 400000
+                    && holds(request.resource.data.tenantId, 'write', ['reporter', 'moderator', 'admin', 'superadmin'],
+                             ['editor_in_chief', 'national_editor', 'state_editor', 'bureau_chief', 'ai_manager']);
+      allow delete: if auth_() != null && isCompliance(resource.data.tenantId);
+      allow update: if false;
+    }
+
     match /auditLog/{entryId} {
       allow create: if auth_() != null && request.resource.data.actor == uid()
                     && request.resource.data.at == request.time
