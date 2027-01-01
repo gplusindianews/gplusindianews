@@ -8,7 +8,9 @@ import { installApp } from "./pwa";
 import { api, platform, DEFAULT_TENANT, FeedItem, VideoComment } from "./api";
 import { Story, loadHomeStories, loadStory } from "./newsroomData";
 import { districtName, stateName, stateOfDistrict } from "./places";
+import PhoneAlerts from "./PhoneAlerts";
 import { setPrefs, usePrefs } from "./prefs";
+import { syncPush } from "./push";
 import Player from "./Player";
 import {
   BRAND, ComplaintForm, GlobalTab, Heading, INK, INK_SOFT, LINE, MoreTab, PANEL, PORTAL_CSS, StoryList, StoryView, WASH, Welcome, PlacePicker, btn, chip, primary, useDark,
@@ -480,6 +482,8 @@ export default function Portal({ onNavigate, adPlacements = DEFAULT_AD_PLACEMENT
   const lead = category ? [] : homeStories.filter((s) => s.featured).slice(0, 4);
   const breaking = mine.filter((s) => s.breaking && (s.publishAt ?? 0) > Date.now() - 24 * 3_600_000);
   const alerts = prefs.alerts ? breaking.filter((s) => s.kind === "national" || here(s)) : [];
+  const pushPlace = { stateId: prefs.allIndia ? "" : prefs.stateId, districtId: prefs.allIndia ? "" : prefs.districtId };
+  useEffect(() => void syncPush(pushPlace).catch((e) => console.warn(e)), [pushPlace.stateId, pushPlace.districtId]);
   const unseen = alerts.filter((s) => (s.publishAt ?? 0) > prefs.alertsSeenAt).length;
   const live = videos.filter((v) => v.isLive);
   const categories = [...new Set([...(tab === "local" ? mine.filter(here) : mine), ...(tab === "local" ? videos.filter(here) : videos)].map((x) => x.category))].sort();
@@ -594,6 +598,7 @@ export default function Portal({ onNavigate, adPlacements = DEFAULT_AD_PLACEMENT
         <div role="dialog" aria-label={t("notifications")} onClick={() => { setAlertsOpen(false); setPrefs({ alertsSeenAt: Date.now() }); }} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", padding: "64px 12px 12px" }}>
           <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480, marginLeft: "auto", background: WASH, borderRadius: 16, padding: 16, maxHeight: "80vh", overflowY: "auto" }}>
             <strong style={{ display: "block", marginBottom: 12 }}>{t("notifications")}</strong>
+            <PhoneAlerts t={t} {...pushPlace} />
             <StoryList stories={alerts} onOpen={(s) => { setAlertsOpen(false); setPrefs({ alertsSeenAt: Date.now() }); openStory(s); }} empty={t("noAlerts")} />
           </div>
         </div>
