@@ -36,6 +36,17 @@ const toInput = (s: Story): StoryInput => {
 };
 const localTime = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
+/** Why this person cannot put this text live now; "" when they can. */
+function publishBlock(s: StoryInput, authorId: string, { access, desk }: Ctx): string {
+  const sensitive = isSensitive(s.title, s.summary);
+  return s.title.length < 5 ? "The headline needs at least 5 characters."
+    : s.summary.length < 40 ? "To publish, write a summary of at least 40 characters."
+    : s.kind === "global" && s.sources.length === 0 ? "Global stories need at least one source link."
+    : s.kind !== "global" && !s.body ? "To publish, write the story text."
+    : sensitive && authorId === access.uid ? "Sensitive subject: someone other than the author must publish it."
+    : sensitive && !desk.compliance ? "Sensitive subject: only the Editor-in-Chief or an admin can publish it." : "";
+}
+
 function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story | null; start: StoryInput; newId?: string; onDone: (saved: boolean) => void }) {
   const { access, desk, run, busy } = ctx;
   const [form, setForm] = useState<StoryInput>(story ? toInput(story) : start);
@@ -60,11 +71,7 @@ function Editor({ ctx, story, start, newId, onDone }: { ctx: Ctx; story: Story |
     : sourceUrls.some((u) => riskClass(data.title, "", u) === "blocked") ? "Link the original publisher, not an aggregator such as Google News."
     : data.imageUrl && !/^https:\/\//.test(data.imageUrl) ? "The image link must start with https://" : "";
   const publishProblem = problem
-    || (data.summary.length < 40 ? "To publish, write a summary of at least 40 characters." : "")
-    || (isGlobal && sourceUrls.length === 0 ? "Global stories need at least one source link." : "")
-    || (!isGlobal && !data.body ? "To publish, write the story text." : "")
-    || (sensitive && (!story || story.authorId === access.uid) ? "Sensitive subject: someone other than the author must publish it." : "")
-    || (sensitive && !desk.compliance ? "Sensitive subject: only the Editor-in-Chief or an admin can publish it." : "")
+    || publishBlock(data, story?.authorId ?? access.uid, ctx)
     || (textChanged && correction.trim().length < 5 ? "Readers must see a correction note when a live story changes." : "");
 
   // The buttons stay clickable so that a click always says what is missing.
@@ -153,9 +160,36 @@ function StoryDesk({ ctx, stories, reload, global }: { ctx: Ctx; stories: Story[
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [topic, setTopic] = useState("(diplomacy OR economy)");
   const [link, setLink] = useState({ url: "", title: "" });
+  const [picked, setPicked] = useState<string[]>([]);
+  const [failed, setFailed] = useState<Record<string, string>>({});
 
   if (editing) return <Editor ctx={ctx} story={editing.story} start={editing.start} newId={editing.id} onDone={(saved) => { setEditing(null); if (saved) reload(); }} />;
   const shown = mine.filter(TABS.find((x) => x.id === tab)!.match);
+  const bulk = mayReview && tab === "review";
+  const ready = bulk ? shown.filter((s) => !publishBlock(s, s.authorId, ctx)) : [];
+  const chosen = ready.filter((s) => picked.includes(s.id));
+  const publishChosen = async () => {
+    if (!window.confirm(`Publish ${chosen.length} ${chosen.length === 1 ? "story" : "stories"} now? Readers will see:\n\n${chosen.map((s) => `• ${s.title}`).join("\n")}`)) return;
+    const errors: Record<string, string> = {};
+    // One at a time: each story is its own commit, so one refusal does not stop the rest.
+    await run(async () => {
+      for (const s of chosen) {
+        try {
+          await news.updateStory(s, {}, "published");
+        } catch (e) {
+          console.warn(e);
+          errors[s.id] = (e as { code?: string }).code === "permission-denied"
+            ? `Not published. ${global ? "Check that global stories are switched on in Settings, or" : "Someone may have changed it first:"} reload and try again.`
+            : "Not published. Try again.";
+        }
+      }
+      const bad = Object.keys(errors).length;
+      if (bad) throw new Error(`${chosen.length - bad} published, ${bad} not published. The reason is under each story.`);
+    }, `${chosen.length} published.`);
+    setFailed(errors);
+    setPicked(Object.keys(errors));
+    reload();
+  };
   const linkRisk = link.url ? riskClass(link.title, "", link.url) : null;
 
   return (
@@ -193,14 +227,22 @@ function StoryDesk({ ctx, stories, reload, global }: { ctx: Ctx; stories: Story[
         </Card>
       ) : <div><Btn main onClick={() => setEditing({ story: null, start: { ...news.EMPTY_STORY, stateId: access.stateScope[0] ?? "" } })}>+ New story</Btn></div>}
       <div style={row}>{TABS.map((x) => <Btn key={x.id} main={tab === x.id} onClick={() => setTab(x.id)}>{x.label} ({mine.filter(x.match).length})</Btn>)}</div>
+      {bulk && ready.length > 0 && <div style={row}>
+        <Btn disabled={busy} onClick={() => setPicked(chosen.length === ready.length ? [] : ready.map((s) => s.id))}>{chosen.length === ready.length ? "Clear selection" : `Select all ready (${ready.length})`}</Btn>
+        <Btn main disabled={busy || chosen.length === 0} onClick={() => void publishChosen()}>{busy ? "Please wait…" : `Publish selected (${chosen.length})`}</Btn>
+        <span style={soft}>Read each story before you publish it.</span>
+      </div>}
       {shown.length === 0 && <p style={soft}>Nothing here.</p>}
       {shown.map((s) => (
         <Card key={s.id}>
           <div style={{ ...row, justifyContent: "space-between" }}>
+            {bulk && <input type="checkbox" aria-label={`Select ${s.title}`} style={{ width: 22, height: 22, flex: "none" }} disabled={busy || !ready.includes(s)} checked={chosen.includes(s)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((id) => id !== s.id)))} />}
             <div style={{ flex: "1 1 260px" }}>
               <strong lang={s.language}>{s.title}</strong>
               <p style={soft}>{[s.authorName, s.kind === "global" ? s.country || s.continent : s.districtId ? districtName(s.districtId) : stateName(s.stateId) || "All India", s.category, s.publishAt ? `live from ${time(s.publishAt)}` : `v${s.revision}`].join(" · ")}</p>
-              {isSensitive(s.title, s.summary) && <p style={{ ...soft, color: "#FBBF24" }}>Sensitive: second person needed</p>}
+              {bulk && !ready.includes(s) ? <p style={{ ...soft, color: "#FBBF24" }}>{publishBlock(s, s.authorId, ctx)}</p>
+                : isSensitive(s.title, s.summary) && <p style={{ ...soft, color: "#FBBF24" }}>Sensitive: second person needed</p>}
+              {bulk && failed[s.id] && <p style={{ ...soft, color: "#FF9A9E" }}>{failed[s.id]}</p>}
             </div>
             <Status value={s.status} />
             <Btn onClick={() => setEditing({ story: s, start: news.EMPTY_STORY })}>Open</Btn>
