@@ -3,8 +3,8 @@ import { Server, createServer } from "http";
 import { AddressInfo } from "net";
 import { resolve } from "path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { RulesTestEnvironment, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { Timestamp, doc, setDoc } from "firebase/firestore";
+import { RulesTestEnvironment, assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { Bytes, Timestamp, deleteDoc, doc, serverTimestamp, setDoc } from "firebase/firestore";
 
 // Public story pages and sitemaps in g+-india-news/api, signed out, against the real rules.
 const PROJECT = "gplus-pages-test";
@@ -28,7 +28,8 @@ beforeAll(async () => {
   await env.clearFirestore();
   const news = (await import(`${APP}/api/news.js`)).default;
   const map = (await import(`${APP}/api/sitemap.js`)).default;
-  server = createServer((q, s) => void (q.url!.startsWith("/api/news") ? news : map)(q, s));
+  const photo = (await import(`${APP}/api/photo.js`)).default;
+  server = createServer((q, s) => void (q.url!.startsWith("/api/news") ? news : q.url!.startsWith("/api/photo") ? photo : map)(q, s));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   await seed("live1", { title: `Mayor's "big" $& plan </script><script>alert(1)</script>`, body: "<img src=x onerror=alert(1)>", sources: [{ name: "PIB", url: "https://pib.gov.in/a" }, { name: "bad", url: "javascript:alert(1)" }] });
@@ -79,4 +80,25 @@ it("lists public stories in the sitemaps, recent ones for Google News", async ()
   expect(news).not.toContain("old1");
   expect((await get("/api/sitemap", "HEAD")).text).toBe("");
   expect((await get("/api/sitemap", "POST")).status).toBe(405);
+});
+it("stores photos from staff only and serves them as JPEG", async () => {
+  await env.withSecurityRulesDisabled(async (c) => {
+    for (const [uid, role, blocked] of [["rep", "reporter", []], ["off", "reporter", ["write"]], ["adm", "admin", []], ["view", "viewer", []]] as const)
+      await setDoc(doc(c.firestore(), `memberships/${uid}_gplus`), { uid, tenantId: "gplus", role, status: "active", districtScope: [], blocked });
+  });
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
+  const put = (uid: string, id: string, over = {}) => setDoc(doc(env.authenticatedContext(uid).firestore(), `photos/${id}`), { tenantId: "gplus", by: uid, createdAt: serverTimestamp(), data: Bytes.fromUint8Array(jpeg), ...over });
+  await assertSucceeds(put("rep", "p1"));
+  await assertFails(put("rep", "p1")); // never replaced
+  await assertFails(put("off", "p2"));
+  await assertFails(put("view", "p2"));
+  await assertFails(put("rep", "p2", { by: "adm" }));
+  await assertFails(put("rep", "p2", { data: Bytes.fromUint8Array(new Uint8Array(400_001)) }));
+  const r = await fetch(`${base}/api/photo?id=p1.jpg`);
+  expect([r.status, r.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+  expect(new Uint8Array(await r.arrayBuffer())).toEqual(jpeg);
+  await assertSucceeds(put("rep", "html", { data: Bytes.fromUint8Array(new TextEncoder().encode("<script>")) }));
+  for (const id of ["html", "none", "a/b"]) expect((await get(`/api/photo?id=${encodeURIComponent(id)}`)).status).toBe(404);
+  await assertFails(deleteDoc(doc(env.authenticatedContext("rep").firestore(), "photos/p1")));
+  await assertSucceeds(deleteDoc(doc(env.authenticatedContext("adm").firestore(), "photos/p1")));
 });
