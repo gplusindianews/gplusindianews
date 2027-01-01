@@ -122,7 +122,7 @@ export function StoryView({ story, others, onOpen, onClose, onReport }: { story:
     setSpeaking(true);
   };
   const share = async () => {
-    const url = `${window.location.origin}/?story=${encodeURIComponent(story.id)}`;
+    const url = `${window.location.origin}/news/${encodeURIComponent(story.id)}`;
     try {
       if (navigator.share) await navigator.share({ title: story.title, url });
       else {
