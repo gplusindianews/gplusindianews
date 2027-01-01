@@ -6,6 +6,7 @@ import { STATES, districtName, districtsOf, stateName } from "./places";
 import { Access, DESKS, Desk, DeskId, POSITIONS, Position, deskFor } from "./roles";
 import * as news from "./newsroomData";
 import { uploadPhoto } from "./photo";
+import { sendToPhones } from "./push";
 import type { Lead, Row, SiteSettings, Story, StoryInput, StoryStatus } from "./newsroomData";
 
 const soft: React.CSSProperties = { fontSize: 13, color: "var(--chrome-soft)" };
@@ -203,6 +204,13 @@ function StoryDesk({ ctx, stories, reload, global }: { ctx: Ctx; stories: Story[
     setPicked(Object.keys(errors));
     reload();
   };
+  const alertPhones = (s: Story) => {
+    if (!window.confirm(`Send "${s.title}" to readers' phones? This can be done once and cannot be undone.`)) return;
+    void run(async () => {
+      const { sent, failed } = await sendToPhones(s.id);
+      if (!sent) throw new Error(failed ? "No phone could be reached." : "No reader in this area has switched on phone notifications yet.");
+    }, "Sent to readers' phones.");
+  };
   const linkRisk = link.url ? riskClass(link.title, "", link.url) : null;
 
   return (
@@ -259,6 +267,7 @@ function StoryDesk({ ctx, stories, reload, global }: { ctx: Ctx; stories: Story[
             </div>
             <Status value={s.status} />
             <Btn onClick={() => setEditing({ story: s, start: news.EMPTY_STORY })}>Open</Btn>
+            {tab === "published" && desk.compliance && <Btn disabled={busy} onClick={() => alertPhones(s)}>Send to phones</Btn>}
             {mayReview && s.status === "published" && <Btn danger disabled={busy} onClick={() => { if (window.confirm(`Withdraw "${s.title}"? Readers will no longer see it.`)) void run(() => news.updateStory(s, {}, "withdrawn"), "Withdrawn.").then(reload); }}>Withdraw</Btn>}
           </div>
         </Card>

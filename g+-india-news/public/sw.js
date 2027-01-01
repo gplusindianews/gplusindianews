@@ -48,3 +48,23 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Phone notifications, sent by api/push.js.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data.json();
+  } catch {
+    /* still show something: browsers require a visible notification */
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "G+ India News", {
+      body: data.body || "", tag: data.tag, lang: data.lang, icon: "/icons/icon-192.png", data: { url: data.url || "/" },
+    }),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/", self.location.origin);
+  event.waitUntil(self.clients.openWindow(url.origin === self.location.origin ? url.href : "/"));
+});

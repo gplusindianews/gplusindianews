@@ -166,6 +166,7 @@ export function firestore(idToken) {
       } });
       return found.filter((x) => x.document).map((x) => row(x.document));
     },
+    remove: (paths) => call(":commit", { writes: paths.map((path) => ({ delete: `${DOCS}/${path}` })) }),
     /** All or nothing. Each write: { path, data, create? }. NOW becomes the server's time. */
     commit: (writes) => call(":commit", { writes: writes.map(({ path, data, create, merge }) => {
       const set = Object.entries(data).filter(([, v]) => v !== NOW && v !== undefined);

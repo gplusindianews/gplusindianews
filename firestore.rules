@@ -310,6 +310,28 @@ service cloud.firestore {
       }
     }
 
+    // Readers' phones for notifications: open to guests, so tightly shaped.
+    // The id is the hash of the secret address, so only its owner knows it.
+    match /pushSubs/{subId} {
+      allow create, update: if request.resource.data.keys().hasOnly(['tenantId', 'endpoint', 'p256dh', 'auth', 'stateId', 'districtId', 'createdAt'])
+                    && subId == hashing.sha256(request.resource.data.endpoint).toHexString().lower()
+                    && request.resource.data.endpoint.size() <= 800
+                    && request.resource.data.endpoint.matches('^https://(fcm[.]googleapis[.]com|([a-z0-9-]+[.])*(push[.]services[.]mozilla[.]com|push[.]apple[.]com|notify[.]windows[.]com))/[^ ]+$')
+                    && request.resource.data.p256dh.size() <= 100 && request.resource.data.auth.size() <= 40
+                    && request.resource.data.stateId.size() <= 60 && request.resource.data.districtId.size() <= 60
+                    && request.resource.data.tenantId.size() <= 40
+                    && request.resource.data.createdAt == request.time;
+      allow list: if auth_() != null && isCompliance(resource.data.tenantId);
+      allow delete: if true;
+    }
+    // One entry per story that went to phones; it cannot be sent twice.
+    match /pushSent/{storyId} {
+      allow create: if auth_() != null && isCompliance(request.resource.data.tenantId)
+                    && request.resource.data.by == uid() && request.resource.data.at == request.time;
+      allow list: if auth_() != null && isCompliance(resource.data.tenantId);
+      allow update, delete: if false;
+    }
+
     // Story photos, small JPEGs served by the site. They never change.
     match /photos/{photoId} {
       allow get: if true;

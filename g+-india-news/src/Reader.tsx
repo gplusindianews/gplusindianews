@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { LANGS, makeT, TKey } from "./i18n";
+import PhoneAlerts from "./PhoneAlerts";
 import { CONTINENTS, ComplaintKind, EMPTY_SETTINGS, SiteSettings, Story, fileComplaint, loadGlobalStories, loadSettings, loadStory } from "./newsroomData";
 import { Prefs, Saved, setPrefs, toggleSaved, usePrefs, useSaved } from "./prefs";
 import { STATES, districtName, districtsOf, stateName } from "./places";
@@ -335,6 +336,7 @@ export function MoreTab({ stories, onOpen, onService, onAccount, onAdvertise }: 
         <div style={row}><span>{t("textSize")}</span><div style={{ display: "flex", gap: 8 }}>{([0, 1, 2] as const).map((v) => <button key={v} aria-label={`${t("textSize")} ${v + 1}`} aria-pressed={prefs.textSize === v} style={{ ...chip(prefs.textSize === v), fontSize: 12 + v * 4 }} onClick={() => setPrefs({ textSize: v })}>A</button>)}</div></div>
         {toggle(t("dataSaver"), t("dataSaverHint"), "dataSaver")}
         {toggle(t("alerts"), "", "alerts")}
+        <PhoneAlerts t={t} stateId={prefs.allIndia ? "" : prefs.stateId} districtId={prefs.allIndia ? "" : prefs.districtId} />
       </div>
 
       <Heading>{t("services")}</Heading>
